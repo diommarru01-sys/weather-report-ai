@@ -15,6 +15,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.air_quality import get_air_quality_service
+from app.api.weather import get_weather_service
 from app.main import app
 from app.services.open_meteo import (
     OpenMeteoAirQualityService,
@@ -23,6 +24,7 @@ from app.services.open_meteo import (
     OpenMeteoHTTPError,
     OpenMeteoTimeoutError,
 )
+from app.services.weather import OpenMeteoWeatherService
 
 CURRENT_TIME = "2026-12-12T18:00"
 HOURLY_COUNT = 30  # 2026-12-11T13:00 ... 2026-12-12T18:00
@@ -51,6 +53,7 @@ def _sample_payload() -> dict[str, Any]:
             "nitrogen_dioxide": "μg/m³",
             "sulphur_dioxide": "μg/m³",
             "carbon_monoxide": "μg/m³",
+            "ozone": "μg/m³",
             "european_aqi": "EAQI",
         },
         "current": {
@@ -61,6 +64,7 @@ def _sample_payload() -> dict[str, Any]:
             "nitrogen_dioxide": 7.8,
             "sulphur_dioxide": 2.8,
             "carbon_monoxide": 377.0,
+            "ozone": 42.0,
             "european_aqi": 53,
         },
         "hourly_units": {
@@ -70,6 +74,7 @@ def _sample_payload() -> dict[str, Any]:
             "nitrogen_dioxide": "μg/m³",
             "sulphur_dioxide": "μg/m³",
             "carbon_monoxide": "μg/m³",
+            "ozone": "μg/m³",
             "european_aqi": "EAQI",
         },
         "hourly": {
@@ -79,6 +84,7 @@ def _sample_payload() -> dict[str, Any]:
             "nitrogen_dioxide": [5.0 + (i % 5) for i in range(HOURLY_COUNT)],
             "sulphur_dioxide": [2.0 + (i % 3) for i in range(HOURLY_COUNT)],
             "carbon_monoxide": [250.0 + i * 2 for i in range(HOURLY_COUNT)],
+            "ozone": [30.0 + (i % 8) for i in range(HOURLY_COUNT)],
             "european_aqi": [40 + (i % 20) for i in range(HOURLY_COUNT)],
         },
     }
@@ -97,11 +103,64 @@ def _ok_handler(request: httpx.Request) -> httpx.Response:
     return httpx.Response(200, json=_sample_payload())
 
 
-def _override_dependency(handler: Callable[[httpx.Request], httpx.Response]):
-    async def _generator():
+def _weather_payload() -> dict[str, Any]:
+    return {
+        "latitude": 41.2,
+        "longitude": 32.6,
+        "elevation": 302.0,
+        "utc_offset_seconds": 10800,
+        "timezone": "Europe/Istanbul",
+        "current_units": {
+            "time": "iso8601",
+            "temperature_2m": "°C",
+            "apparent_temperature": "°C",
+            "relative_humidity_2m": "%",
+            "wind_speed_10m": "km/h",
+            "wind_direction_10m": "°",
+            "precipitation": "mm",
+        },
+        "current": {
+            "time": CURRENT_TIME,
+            "interval": 900,
+            "temperature_2m": -3.5,
+            "apparent_temperature": -6.4,
+            "relative_humidity_2m": 82,
+            "wind_speed_10m": 6.2,
+            "wind_direction_10m": 250,
+            "precipitation": 0.0,
+        },
+    }
+
+
+def _make_weather_service(handler: Callable[[httpx.Request], httpx.Response]):
+    transport = httpx.MockTransport(handler)
+    client = httpx.AsyncClient(transport=transport, base_url="https://test.local")
+    return OpenMeteoWeatherService(client, base_url="https://test.local/forecast")
+
+
+def _override_dependency(
+    handler: Callable[[httpx.Request], httpx.Response],
+    weather_handler: Callable[[httpx.Request], httpx.Response] | None = None,
+):
+    """Hava kalitesi ve (isteğe bağlı) meteoroloji servislerini taklit eder.
+
+    ``/api/air/current`` endpoint'i iki servise de bağımlı olduğundan,
+    testlerde gerçek API çağrısı olmaması için meteoroloji servisi de
+    override edilir.
+    """
+    if weather_handler is None:
+        weather_handler = lambda request: httpx.Response(  # noqa: E731
+            200, json=_weather_payload()
+        )
+
+    async def _air_generator():
         yield _make_service(handler)
 
-    app.dependency_overrides[get_air_quality_service] = _generator
+    async def _weather_generator():
+        yield _make_weather_service(weather_handler)
+
+    app.dependency_overrides[get_air_quality_service] = _air_generator
+    app.dependency_overrides[get_weather_service] = _weather_generator
 
 
 # ── Servis düzeyi testleri ─────────────────────────────────────────
@@ -113,15 +172,17 @@ def test_service_success():
 
     assert data.current.pm2_5 == 38.4
     assert data.current.eaqi == 53
-    assert data.current.o3 is None  # istenmeyen alan
+    assert data.current.o3 == 42.0  # ozon artık isteniyor
     assert len(data.last_24h) == 24
-    assert data.last_24h[-1].time == CURRENT_TIME
-    assert data.last_24h[0].time == _hours(24)[0]
+    # zaman damgaları açık UTC offset'i taşır
+    assert data.current.time == CURRENT_TIME + "+03:00"
+    assert data.last_24h[-1].time == CURRENT_TIME + "+03:00"
+    assert data.last_24h[0].time == _hours(24)[0] + "+03:00"
     # pencere içindeki eksik değer null taşınır (index 10 → pencerede 4. konum)
     assert data.last_24h[4].pm2_5 is None
-    assert data.quality.expected_points == 144
-    assert data.quality.present_points == 143
-    assert data.quality.completeness == pytest.approx(143 / 144, abs=1e-4)
+    assert data.quality.expected_points == 168  # 24 saat * 7 alan (o3 dahil)
+    assert data.quality.present_points == 167
+    assert data.quality.completeness == pytest.approx(167 / 168, abs=1e-4)
 
 
 def test_service_missing_values_become_null():
@@ -135,8 +196,8 @@ def test_service_missing_values_become_null():
     assert data.current.pm10 is None  # eksik alan 0 değil null
     assert all(point.pm2_5 is None for point in data.last_24h)
     assert "pm2_5" in data.quality.missing
-    assert data.quality.present_points == 24 * 5
-    assert data.quality.completeness == pytest.approx(120 / 144, abs=1e-4)
+    assert data.quality.present_points == 24 * 6  # o3 dahil 7 alandan 6'sı dolu
+    assert data.quality.completeness == pytest.approx(144 / 168, abs=1e-4)
 
 
 def test_service_negative_values_dropped():
@@ -219,17 +280,32 @@ def test_endpoint_contract_shape():
     assert data["current"]["no2"] == 7.8  # nitrogen_dioxide eşlemesi
     assert data["current"]["so2"] == 2.8  # sulphur_dioxide eşlemesi
     assert data["current"]["co"] == 377.0  # carbon_monoxide eşlemesi
-    assert data["current"]["o3"] is None
+    assert data["current"]["o3"] == 42.0  # ozon artık isteniyor
+    assert data["current"]["time"].endswith("+03:00")
 
     assert isinstance(data["last24h"], list) and len(data["last24h"]) == 24
+
+    # Meteoroloji alanları /api/weather/current servisinde beslenir
+    assert isinstance(data["weather"], list) and len(data["weather"]) == 1
+    weather_point = data["weather"][0]
+    assert set(weather_point.keys()) == {
+        "time", "temperature", "apparentTemperature", "windSpeed",
+        "windDirection", "humidity", "pressure", "boundaryLayerHeight",
+        "precipitation",
+    }
+    assert weather_point["temperature"] == -3.5
+    assert weather_point["apparentTemperature"] == -6.4
+    assert weather_point["windSpeed"] == 6.2
+    assert weather_point["time"].endswith("+03:00")
 
     # Birimler API yanıtından korunur
     assert data["units"]["pm2_5"] == "μg/m³"
     assert data["units"]["no2"] == "μg/m³"
+    assert data["units"]["o3"] == "μg/m³"
     assert data["units"]["windSpeed"] == "km/h"
 
     # DataQuality
-    assert data["quality"]["expectedPoints"] == 144
+    assert data["quality"]["expectedPoints"] == 168
     assert "invalidValuesDropped" in data["quality"]
     assert "warnings" in data["quality"]
 
@@ -324,6 +400,7 @@ def _history_payload() -> dict[str, Any]:
             "nitrogen_dioxide": "μg/m³",
             "sulphur_dioxide": "μg/m³",
             "carbon_monoxide": "μg/m³",
+            "ozone": "μg/m³",
             "european_aqi": "EAQI",
         },
         "hourly": {
@@ -333,6 +410,7 @@ def _history_payload() -> dict[str, Any]:
             "nitrogen_dioxide": [4.0 + (i % 5) for i in range(n)],
             "sulphur_dioxide": [2.0 + (i % 3) for i in range(n)],
             "carbon_monoxide": [240.0 + i for i in range(n)],
+            "ozone": [28.0 + (i % 6) for i in range(n)],
             "european_aqi": [35 + (i % 15) for i in range(n)],
         },
     }
@@ -360,11 +438,13 @@ def test_history_endpoint_success():
     assert data["provenance"][0]["origin"] == "model"
     assert data["units"]["pm2_5"] == "μg/m³"
     assert len(data["hourly"]) == HISTORY_DAYS * 24
-    # kronolojik sıra
+    # kronolojik sıra; zaman damgaları açık UTC offset'i taşır
     times = [point["time"] for point in data["hourly"]]
     assert times == sorted(times)
+    assert data["hourly"][0]["time"].endswith("+03:00")
     assert data["hourly"][0]["pm2_5"] == 15.0
-    assert data["quality"]["expectedPoints"] == HISTORY_DAYS * 24 * 6
+    assert data["hourly"][0]["o3"] == 28.0
+    assert data["quality"]["expectedPoints"] == HISTORY_DAYS * 24 * 7
 
 
 def test_history_endpoint_invalid_date_format_returns_400():
@@ -415,6 +495,26 @@ def test_history_endpoint_start_after_end_returns_400():
     assert response.json()["error"]["code"] == "INVALID_DATA"
 
 
+def test_endpoint_weather_failure_leaves_weather_empty():
+    """Meteoroloji servisi başarısızsa hava kalitesi yanıtı yine de döner."""
+
+    def weather_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("meteoroloji zaman aşımı")
+
+    _override_dependency(_ok_handler, weather_handler=weather_handler)
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/air/current")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["data"]["current"]["pm2_5"] == 38.4
+    assert body["data"]["weather"] == []  # meteoroloji yok, sahte veri yok
+
+
 def test_history_endpoint_timeout_returns_504():
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("bağlantı zaman aşımı")
@@ -449,7 +549,7 @@ def test_live_open_meteo_current():
     # Değerler sabit varsayılmaz; yalnızca tür/aralık denetlenir.
     assert data.provenance[0].origin == "model"
     assert data.current.time
-    for field in ("pm2_5", "pm10", "no2", "so2", "co", "eaqi"):
+    for field in ("pm2_5", "pm10", "no2", "so2", "co", "o3", "eaqi"):
         value = getattr(data.current, field)
         assert value is None or value >= 0
     assert 1 <= len(data.last_24h) <= 24

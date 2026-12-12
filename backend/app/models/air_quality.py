@@ -3,37 +3,21 @@
 Alan adları src/lib/contracts.ts içindeki paylaşılan TypeScript sözleşmesinin
 (v0.1.0) JSON anahtarlarıyla birebir eşleşecek şekilde serialization_alias
 ile tanımlanmıştır. Eksik değerler daima null'dur; asla 0 veya uydurma bir
-sayı kullanılmaz.
+sayı kullanılmaz. Ortak tipler app.models.common içindedir.
 """
 
 from typing import List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
-CONTRACT_VERSION = "0.1.0"
-
-
-class Coordinates(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    lat: float
-    lon: float
-    elevation_m: Optional[float] = Field(default=None, serialization_alias="elevationM")
-
-
-class Provenance(BaseModel):
-    """Verinin nereden geldiğini ve ne tür veri olduğunu açıkça belgeler."""
-
-    model_config = ConfigDict(populate_by_name=True)
-
-    origin: Literal["measurement", "model", "forecast", "fallback", "simulation"]
-    source: str
-    source_url: Optional[str] = Field(default=None, serialization_alias="sourceUrl")
-    fetched_at: str = Field(serialization_alias="fetchedAt")
-    spatial_resolution_km: Optional[float] = Field(
-        default=None, serialization_alias="spatialResolutionKm"
-    )
-    note: Optional[str] = None
+from app.models.common import (
+    CONTRACT_VERSION,
+    ApiError,
+    Coordinates,
+    LocationData,
+    Provenance,
+)
+from app.models.weather import CurrentWeatherPoint
 
 
 class DataQuality(BaseModel):
@@ -80,13 +64,12 @@ class Units(BaseModel):
     precipitation: str = "mm"
 
 
-class LocationData(BaseModel):
-    name: str
-    coordinates: Coordinates
-
-
 class AirCurrentData(BaseModel):
-    """Ekran 1 verisi (kısmi AirQualitySnapshot): güncel durum + son 24 saat."""
+    """Ekran 1 verisi (kısmi AirQualitySnapshot): güncel durum + son 24 saat.
+
+    ``weather`` alanı, /api/weather/current servisinden beslenen güncel
+    meteoroloji noktasını taşır (sözleşmedeki WeatherPoint yapısı).
+    """
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -98,6 +81,7 @@ class AirCurrentData(BaseModel):
     units: Units
     current: AirPoint
     last_24h: List[AirPoint] = Field(serialization_alias="last24h")
+    weather: List[CurrentWeatherPoint] = Field(default_factory=list)
     quality: DataQuality
     provenance: List[Provenance]
 
@@ -124,15 +108,6 @@ class AirHistoryData(BaseModel):
     hourly: List[AirPoint]
     quality: DataQuality
     provenance: List[Provenance]
-
-
-class ApiError(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    code: Literal[
-        "UPSTREAM_UNAVAILABLE", "INVALID_DATA", "INSUFFICIENT_DATA", "INTERNAL"
-    ]
-    message_tr: str = Field(serialization_alias="messageTr")
 
 
 class AirQualityResponse(BaseModel):

@@ -12,8 +12,10 @@ import httpx
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 
+from app.api.weather import get_weather_service
 from app.core.config import settings
 from app.models.air_quality import AirQualityResponse, ApiError
+from app.models.weather import CurrentWeatherPoint
 from app.services.open_meteo import (
     OpenMeteoAirQualityService,
     OpenMeteoConnectionError,
@@ -23,6 +25,7 @@ from app.services.open_meteo import (
     OpenMeteoHTTPError,
     OpenMeteoTimeoutError,
 )
+from app.services.weather import OpenMeteoWeatherService
 
 router = APIRouter(tags=["air-quality"])
 
@@ -52,6 +55,7 @@ def _error_response(status_code: int, code: str, message_tr: str) -> JSONRespons
 @router.get("/api/air-quality/current", response_model=AirQualityResponse)
 async def read_current_air_quality(
     service: OpenMeteoAirQualityService = Depends(get_air_quality_service),
+    weather_service: OpenMeteoWeatherService = Depends(get_weather_service),
 ) -> AirQualityResponse:
     """Karabük'ün güncel hava kalitesi (Open-Meteo / CAMS model verisi).
 
@@ -86,6 +90,16 @@ async def read_current_air_quality(
             502, "UPSTREAM_UNAVAILABLE",
             "Hava kalitesi verisi şu anda alınamıyor.",
         )
+
+    # Meteoroloji verisi ekran 1'i zenginleştirir; alınamazsa boş liste
+    # kalır ve hava kalitesi yanıtı yine de döndürülür.
+    weather_points: list[CurrentWeatherPoint] = []
+    try:
+        weather = await weather_service.get_current()
+        weather_points = [weather.current]
+    except OpenMeteoError:
+        weather_points = []
+    data = data.model_copy(update={"weather": weather_points})
 
     return AirQualityResponse(ok=True, data=data, used_fallback=False)
 

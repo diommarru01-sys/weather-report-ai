@@ -34,12 +34,13 @@ _FIELD_MAP: Mapping[str, str] = {
     "nitrogen_dioxide": "no2",
     "sulphur_dioxide": "so2",
     "carbon_monoxide": "co",
+    "ozone": "o3",
     "european_aqi": "eaqi",
 }
 
-# Kalite hesabında beklenen saatlik alanlar (o3 bu aşamada istenmez)
-_SERIES_FIELDS = ("pm2_5", "pm10", "no2", "so2", "co", "eaqi")
-_MISSING_CANDIDATES = ("pm2_5", "pm10", "no2", "so2", "co")
+# Kalite hesabında beklenen saatlik alanlar
+_SERIES_FIELDS = ("pm2_5", "pm10", "no2", "so2", "co", "o3", "eaqi")
+_MISSING_CANDIDATES = ("pm2_5", "pm10", "no2", "so2", "co", "o3")
 
 _DEFAULT_UNITS: Mapping[str, str] = {
     "pm2_5": "μg/m³",
@@ -89,6 +90,26 @@ def _to_float(value: Any) -> Tuple[Optional[float], bool]:
     if value < 0:
         return None, True
     return float(value), False
+
+
+def utc_offset_seconds(raw: Mapping[str, Any]) -> int:
+    """Yanıttaki utc_offset_seconds değerini güvenle okur (varsayılan UTC+3)."""
+    value = raw.get("utc_offset_seconds")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return int(value)
+    return 3 * 3600  # Europe/Istanbul (UTC+3, yaz saati yok)
+
+
+def iso_with_offset(timestamp: str, offset_seconds: int) -> str:
+    """Yerel ISO zaman damgasına açık UTC offset'i ekler (+03:00 gibi).
+
+    Damgada zaten offset veya Z varsa olduğu gibi döndürülür.
+    """
+    if "+" in timestamp or timestamp.endswith("Z"):
+        return timestamp
+    sign = "-" if offset_seconds < 0 else "+"
+    hours, remainder = divmod(abs(offset_seconds), 3600)
+    return f"{timestamp}{sign}{hours:02d}:{remainder // 60:02d}"
 
 
 class OpenMeteoAirQualityService:
@@ -217,7 +238,9 @@ class OpenMeteoAirQualityService:
             hourly_raw = raw.get("hourly")
             if not isinstance(hourly_raw, dict):
                 raise OpenMeteoDataError("Yanıtta 'hourly' bölümü eksik")
-            points, invalid_dropped = self._hourly_series(hourly_raw)
+            points, invalid_dropped = self._hourly_series(
+                hourly_raw, offset_seconds=utc_offset_seconds(raw)
+            )
             if not points:
                 raise OpenMeteoDataError(
                     "Belirtilen tarih aralığı için veri döndürülmedi"
@@ -254,10 +277,11 @@ class OpenMeteoAirQualityService:
     # ── Ayrıştırma ────────────────────────────────────────────────
 
     def _point_from_row(
-        self, time: str, row: Mapping[str, Any]
+        self, time: str, row: Mapping[str, Any], offset_seconds: int = 10800
     ) -> Tuple[AirPoint, int]:
-        """Bir Open-Meteo satırını AirPoint'e çevirir. Dönüşteki int,
-        fiziksel olarak imkânsız bulunup null'a çevrilen değer sayısıdır."""
+        """Bir Open-Meteo satırını offset'li ISO zaman damgalı AirPoint'e
+        çevirir. Dönüşteki int, fiziksel olarak imkânsız bulunup null'a
+        çevrilen değer sayısıdır."""
         kwargs: dict[str, Optional[float]] = {}
         dropped = 0
         for om_name, contract_name in _FIELD_MAP.items():
@@ -265,16 +289,21 @@ class OpenMeteoAirQualityService:
             if was_invalid:
                 dropped += 1
             kwargs[contract_name] = value
-        kwargs["o3"] = None  # bu aşamada istenmiyor
-        return AirPoint(time=time, **kwargs), dropped
+        return AirPoint(
+            time=iso_with_offset(time, offset_seconds), **kwargs
+        ), dropped
 
     def _hourly_series(
-        self, hourly_raw: Mapping[str, Any], cutoff_time: Optional[str] = None
+        self,
+        hourly_raw: Mapping[str, Any],
+        cutoff_time: Optional[str] = None,
+        offset_seconds: int = 10800,
     ) -> Tuple[list[AirPoint], int]:
         """Saatlik seriyi kronolojik AirPoint listesine çevirir.
 
         ``cutoff_time`` verilirse yalnızca o zamana kadar olan satırlar
-        alınır. Dönüş: (noktalar, düşürülen geçersiz değer sayısı).
+        alınır (karşılaştırma offset'siz yerel damgalarla yapılır).
+        Dönüş: (noktalar, düşürülen geçersiz değer sayısı).
         """
         times = hourly_raw.get("time")
         if not isinstance(times, list) or not times:
@@ -297,7 +326,9 @@ class OpenMeteoAirQualityService:
                 )
                 for name, values in columns.items()
             }
-            point, dropped = self._point_from_row(timestamp, row)
+            point, dropped = self._point_from_row(
+                timestamp, row, offset_seconds
+            )
             invalid_dropped += dropped
             points.append(point)
         return points, invalid_dropped
@@ -322,9 +353,12 @@ class OpenMeteoAirQualityService:
         if not isinstance(current_time, str) or not current_time:
             raise OpenMeteoDataError("'current.time' eksik veya geçersiz")
 
-        current_point, dropped_current = self._point_from_row(current_time, current_raw)
+        offset = utc_offset_seconds(raw)
+        current_point, dropped_current = self._point_from_row(
+            current_time, current_raw, offset
+        )
         series, dropped_series = self._hourly_series(
-            hourly_raw, cutoff_time=current_time
+            hourly_raw, cutoff_time=current_time, offset_seconds=offset
         )
         last24 = series[-24:]
 
@@ -353,9 +387,7 @@ class OpenMeteoAirQualityService:
             for field in _MISSING_CANDIDATES
             if any(getattr(point, field) is None for point in points)
         ]
-        warnings: list[str] = [
-            "Ozon (O3) bu aşamada Open-Meteo'dan istenmedi; o3 alanı null."
-        ]
+        warnings: list[str] = []
         if len(points) < window_hours:
             warnings.append(
                 f"Open-Meteo beklenenden az veri döndürdü "
@@ -381,15 +413,12 @@ class OpenMeteoAirQualityService:
             no2=raw_units.get("nitrogen_dioxide", _DEFAULT_UNITS["no2"]),
             so2=raw_units.get("sulphur_dioxide", _DEFAULT_UNITS["so2"]),
             co=raw_units.get("carbon_monoxide", _DEFAULT_UNITS["co"]),
+            o3=raw_units.get("ozone", "μg/m³"),
         )
 
     def _build_provenance(self, raw: Mapping[str, Any]) -> Provenance:
-        utc_offset = raw.get("utc_offset_seconds")
-        offset = (
-            timedelta(seconds=utc_offset)
-            if isinstance(utc_offset, (int, float)) and not isinstance(utc_offset, bool)
-            else timedelta(hours=3)  # Europe/Istanbul (UTC+3, yaz saati yok)
-        )
+        # Europe/Istanbul (UTC+3, yaz saati yok)
+        offset = timedelta(seconds=utc_offset_seconds(raw))
         fetched_at = datetime.now(timezone(offset)).isoformat(timespec="seconds")
         return Provenance(
             origin="model",

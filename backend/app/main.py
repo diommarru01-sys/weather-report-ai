@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.air_quality import router as air_quality_router
+from app.api.weather import router as weather_router
 
 app = FastAPI(
     title="Weather-Report-Ai",
@@ -25,6 +26,7 @@ app.add_middleware(
 )
 
 app.include_router(air_quality_router)
+app.include_router(weather_router)
 
 
 @app.get("/api/health", tags=["health"])

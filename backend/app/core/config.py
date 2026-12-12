@@ -15,6 +15,10 @@ class Settings:
             "OPEN_METEO_BASE_URL",
             "https://air-quality-api.open-meteo.com/v1/air-quality",
         )
+        self.open_meteo_forecast_url = os.getenv(
+            "OPEN_METEO_FORECAST_URL",
+            "https://api.open-meteo.com/v1/forecast",
+        )
         # Karabük il merkezi (Open-Meteo Geocoding API ile doğrulandı).
         self.karabuk_lat = float(os.getenv("KARABUK_LAT", "41.20488"))
         self.karabuk_lon = float(os.getenv("KARABUK_LON", "32.62768"))
