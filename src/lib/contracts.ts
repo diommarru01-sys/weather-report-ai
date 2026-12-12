@@ -16,7 +16,11 @@ export const CONTRACT_VERSION = "0.1.0" as const;
 
 /* ───────────── Common ───────────── */
 
-/** ISO 8601 timestamp. Hourly series use local time with offset (Europe/Istanbul). */
+/**
+ * ISO 8601 timestamp WITH explicit offset, e.g. "2026-01-15T08:00:00+03:00" (Europe/Istanbul, UTC+3, no DST).
+ * Open-Meteo returns local times WITHOUT an offset when `timezone` is set; the backend must append the
+ * offset (from the response's `utc_offset_seconds`) before data leaves the data layer.
+ */
 export type ISODateTime = string;
 
 export interface Coordinates {
@@ -85,7 +89,11 @@ export interface DataQuality {
 
 export type AqiStandard = "EU_AQI";
 
-/** Six European AQI categories, in order. Index bands follow Open-Meteo's european_aqi scale. */
+/**
+ * Six European AQI categories, in order. Index bands checked against the Open-Meteo Air Quality API
+ * documentation (european_aqi: 0-20, 20-40, 40-60, 60-80, 80-100, >100). Colours are the EEA palette;
+ * Open-Meteo does not publish colours. Turkish labels are our own translation of the EEA names.
+ */
 export type EaqiCategoryId =
   | "good"
   | "fair"
@@ -108,11 +116,11 @@ export interface EaqiCategory {
 /** Canonical table. Use this for every AQI colour/label so screens stay consistent. */
 export const EAQI_CATEGORIES: readonly EaqiCategory[] = [
   { id: "good", labelTr: "İyi", min: 0, max: 20, color: "#50F0E6" },
-  { id: "fair", labelTr: "Orta", min: 20, max: 40, color: "#50CCAA" },
-  { id: "moderate", labelTr: "Hassas gruplar için sağlıksız", min: 40, max: 60, color: "#F0E641" },
-  { id: "poor", labelTr: "Sağlıksız", min: 60, max: 80, color: "#FF5050" },
-  { id: "very_poor", labelTr: "Çok sağlıksız", min: 80, max: 100, color: "#960032" },
-  { id: "extremely_poor", labelTr: "Tehlikeli", min: 100, max: null, color: "#7D2181" },
+  { id: "fair", labelTr: "Makul", min: 20, max: 40, color: "#50CCAA" },
+  { id: "moderate", labelTr: "Orta", min: 40, max: 60, color: "#F0E641" },
+  { id: "poor", labelTr: "Kötü", min: 60, max: 80, color: "#FF5050" },
+  { id: "very_poor", labelTr: "Çok kötü", min: 80, max: 100, color: "#960032" },
+  { id: "extremely_poor", labelTr: "Aşırı kötü", min: 100, max: null, color: "#7D2181" },
 ] as const;
 
 /* ───────────── Stations ───────────── */
@@ -256,6 +264,34 @@ export interface SourceAnalysis {
   insufficientData: boolean;
   hypotheses: SourceHypothesis[];
   features: TemporalFeatures;
+  quality: DataQuality;
+  provenance: Provenance[];
+}
+
+/* ───────────── Analysis input (backend → AI engine) ───────────── */
+
+/** Minimum hourly points for weekday/weekend and hourly-profile features. Below this => "insufficient". */
+export const ANALYSIS_MIN_HOURS = 168 as const;
+/** Recommended history window (days) the backend should request. */
+export const ANALYSIS_WINDOW_DAYS = 14 as const;
+
+/** One hour of merged air quality + weather, joined on `time`. */
+export type AnalysisPoint = AirPoint & Omit<WeatherPoint, "time">;
+
+/**
+ * History series handed from the data layer to the analysis engine.
+ * Backend exports `getAnalysisInput(): Promise<AnalysisInput>` from `src/lib/data`; the AI code calls this
+ * function server-side (not over HTTP) and never fetches Open-Meteo itself.
+ * Hours are contiguous and ascending; missing hours stay in the array with null values, so gaps are visible.
+ * Past hours are origin "model" (air quality, CAMS) and "model"/reanalysis (weather); forecast hours are excluded.
+ */
+export interface AnalysisInput {
+  contractVersion: typeof CONTRACT_VERSION;
+  location: { name: string; coordinates: Coordinates };
+  units: Units;
+  windowStart: ISODateTime;
+  windowEnd: ISODateTime;
+  series: AnalysisPoint[];
   quality: DataQuality;
   provenance: Provenance[];
 }
