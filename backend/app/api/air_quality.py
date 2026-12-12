@@ -1,0 +1,89 @@
+"""Hava kalitesi API rotaları.
+
+Frontend sözleşmesi (src/lib/contracts.ts) GET /api/air/current yolunu
+tanımlar; /api/air-quality/current aynı servise bağlı geriye dönük
+uyumluluk yoludur. Hata yanıtları sözleşmedeki ApiResponse zarfını
+kullanır ve dahili ayrıntı ifşa etmez.
+"""
+
+from typing import AsyncIterator
+
+import httpx
+from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
+
+from app.core.config import settings
+from app.models.air_quality import AirQualityResponse, ApiError
+from app.services.open_meteo import (
+    OpenMeteoAirQualityService,
+    OpenMeteoConnectionError,
+    OpenMeteoDataError,
+    OpenMeteoError,
+    OpenMeteoHTTPError,
+    OpenMeteoTimeoutError,
+)
+
+router = APIRouter(tags=["air-quality"])
+
+
+async def get_air_quality_service() -> AsyncIterator[OpenMeteoAirQualityService]:
+    """İstek başına bir HTTPX istemcisi ve servis örneği sağlar.
+
+    ``async with`` bloğu, istemcinin istek sonunda düzgün kapatılmasını
+    garanti eder.
+    """
+    async with httpx.AsyncClient(timeout=settings.request_timeout) as client:
+        yield OpenMeteoAirQualityService(client)
+
+
+def _error_response(status_code: int, code: str, message_tr: str) -> JSONResponse:
+    """Sözleşme zarfıyla uyumlu, dahili ayrıntı içermeyen hata yanıtı."""
+    envelope = AirQualityResponse(
+        ok=False,
+        data=None,
+        error=ApiError(code=code, message_tr=message_tr),
+        used_fallback=False,
+    )
+    return JSONResponse(status_code=status_code, content=envelope.model_dump(by_alias=True))
+
+
+@router.get("/api/air/current", response_model=AirQualityResponse)
+@router.get("/api/air-quality/current", response_model=AirQualityResponse)
+async def read_current_air_quality(
+    service: OpenMeteoAirQualityService = Depends(get_air_quality_service),
+) -> AirQualityResponse:
+    """Karabük'ün güncel hava kalitesi (Open-Meteo / CAMS model verisi).
+
+    Ekran 1 verisi: güncel değerler + son 24 saat. Veri bölgesel model
+    analizi olup istasyon ölçümü değildir; ayrıntılar yanıttaki
+    ``provenance`` bölümündedir.
+    """
+    try:
+        data = await service.get_current()
+    except OpenMeteoTimeoutError:
+        return _error_response(
+            504, "UPSTREAM_UNAVAILABLE",
+            "Hava kalitesi servisi zamanında yanıt vermedi. Lütfen tekrar deneyin.",
+        )
+    except OpenMeteoConnectionError:
+        return _error_response(
+            502, "UPSTREAM_UNAVAILABLE",
+            "Hava kalitesi servisine şu anda ulaşılamıyor.",
+        )
+    except OpenMeteoHTTPError:
+        return _error_response(
+            502, "UPSTREAM_UNAVAILABLE",
+            "Hava kalitesi servisi bir hata döndürdü.",
+        )
+    except OpenMeteoDataError:
+        return _error_response(
+            502, "INVALID_DATA",
+            "Hava kalitesi servisinden gelen veri beklenmeyen bir formatta.",
+        )
+    except OpenMeteoError:
+        return _error_response(
+            502, "UPSTREAM_UNAVAILABLE",
+            "Hava kalitesi verisi şu anda alınamıyor.",
+        )
+
+    return AirQualityResponse(ok=True, data=data, used_fallback=False)

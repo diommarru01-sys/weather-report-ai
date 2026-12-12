@@ -1,6 +1,8 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.air_quality import router as air_quality_router
+
 app = FastAPI(
     title="Weather-Report-Ai",
     description="Karabük hava kalitesi takip ve karar destek sistemi backend servisi",
@@ -21,6 +23,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.include_router(air_quality_router)
 
 
 @app.get("/api/health", tags=["health"])

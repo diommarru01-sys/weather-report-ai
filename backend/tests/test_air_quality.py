@@ -1,0 +1,326 @@
+"""Open-Meteo entegrasyonu testleri.
+
+Dış API çağrıları httpx.MockTransport ile taklit edilir. Canlı test
+yalnızca LIVE_API_TESTS=1 ortam değişkeniyle çalışır ve gerçek API'ye
+tek istek gönderir.
+"""
+
+import asyncio
+import os
+from datetime import datetime, timedelta
+from typing import Any, Callable
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api.air_quality import get_air_quality_service
+from app.main import app
+from app.services.open_meteo import (
+    OpenMeteoAirQualityService,
+    OpenMeteoConnectionError,
+    OpenMeteoDataError,
+    OpenMeteoHTTPError,
+    OpenMeteoTimeoutError,
+)
+
+CURRENT_TIME = "2026-12-12T18:00"
+HOURLY_COUNT = 30  # 2026-12-11T13:00 ... 2026-12-12T18:00
+
+
+def _hours(n: int, end: str = CURRENT_TIME) -> list[str]:
+    end_dt = datetime.fromisoformat(end)
+    return [
+        (end_dt - timedelta(hours=n - 1 - i)).strftime("%Y-%m-%dT%H:%M")
+        for i in range(n)
+    ]
+
+
+def _sample_payload() -> dict[str, Any]:
+    times = _hours(HOURLY_COUNT)
+    payload: dict[str, Any] = {
+        "latitude": 41.2,
+        "longitude": 32.600002,
+        "elevation": 302.0,
+        "utc_offset_seconds": 10800,
+        "timezone": "Europe/Istanbul",
+        "current_units": {
+            "time": "iso8601",
+            "pm2_5": "μg/m³",
+            "pm10": "μg/m³",
+            "nitrogen_dioxide": "μg/m³",
+            "sulphur_dioxide": "μg/m³",
+            "carbon_monoxide": "μg/m³",
+            "european_aqi": "EAQI",
+        },
+        "current": {
+            "time": CURRENT_TIME,
+            "interval": 3600,
+            "pm2_5": 38.4,
+            "pm10": 44.9,
+            "nitrogen_dioxide": 7.8,
+            "sulphur_dioxide": 2.8,
+            "carbon_monoxide": 377.0,
+            "european_aqi": 53,
+        },
+        "hourly_units": {
+            "time": "iso8601",
+            "pm2_5": "μg/m³",
+            "pm10": "μg/m³",
+            "nitrogen_dioxide": "μg/m³",
+            "sulphur_dioxide": "μg/m³",
+            "carbon_monoxide": "μg/m³",
+            "european_aqi": "EAQI",
+        },
+        "hourly": {
+            "time": times,
+            "pm2_5": [20.0 + i * 0.5 for i in range(HOURLY_COUNT)],
+            "pm10": [30.0 + i * 0.5 for i in range(HOURLY_COUNT)],
+            "nitrogen_dioxide": [5.0 + (i % 5) for i in range(HOURLY_COUNT)],
+            "sulphur_dioxide": [2.0 + (i % 3) for i in range(HOURLY_COUNT)],
+            "carbon_monoxide": [250.0 + i * 2 for i in range(HOURLY_COUNT)],
+            "european_aqi": [40 + (i % 20) for i in range(HOURLY_COUNT)],
+        },
+    }
+    # Pencere içinde (son 24 saat) bir eksik değer: index 10
+    payload["hourly"]["pm2_5"][10] = None
+    return payload
+
+
+def _make_service(handler: Callable[[httpx.Request], httpx.Response]):
+    transport = httpx.MockTransport(handler)
+    client = httpx.AsyncClient(transport=transport, base_url="https://test.local")
+    return OpenMeteoAirQualityService(client, base_url="https://test.local/air-quality")
+
+
+def _ok_handler(request: httpx.Request) -> httpx.Response:
+    return httpx.Response(200, json=_sample_payload())
+
+
+def _override_dependency(handler: Callable[[httpx.Request], httpx.Response]):
+    async def _generator():
+        yield _make_service(handler)
+
+    app.dependency_overrides[get_air_quality_service] = _generator
+
+
+# ── Servis düzeyi testleri ─────────────────────────────────────────
+
+
+def test_service_success():
+    service = _make_service(_ok_handler)
+    data = asyncio.run(service.get_current())
+
+    assert data.current.pm2_5 == 38.4
+    assert data.current.eaqi == 53
+    assert data.current.o3 is None  # istenmeyen alan
+    assert len(data.last_24h) == 24
+    assert data.last_24h[-1].time == CURRENT_TIME
+    assert data.last_24h[0].time == _hours(24)[0]
+    # pencere içindeki eksik değer null taşınır (index 10 → pencerede 4. konum)
+    assert data.last_24h[4].pm2_5 is None
+    assert data.quality.expected_points == 144
+    assert data.quality.present_points == 143
+    assert data.quality.completeness == pytest.approx(143 / 144, abs=1e-4)
+
+
+def test_service_missing_values_become_null():
+    payload = _sample_payload()
+    payload["hourly"]["pm2_5"] = [None] * HOURLY_COUNT  # tümü eksik
+    payload["current"].pop("pm10")  # current içinde alan hiç yok
+
+    service = _make_service(lambda request: httpx.Response(200, json=payload))
+    data = asyncio.run(service.get_current())
+
+    assert data.current.pm10 is None  # eksik alan 0 değil null
+    assert all(point.pm2_5 is None for point in data.last_24h)
+    assert "pm2_5" in data.quality.missing
+    assert data.quality.present_points == 24 * 5
+    assert data.quality.completeness == pytest.approx(120 / 144, abs=1e-4)
+
+
+def test_service_negative_values_dropped():
+    payload = _sample_payload()
+    payload["hourly"]["pm10"][12] = -5.0  # fiziksel olarak imkânsız
+
+    service = _make_service(lambda request: httpx.Response(200, json=payload))
+    data = asyncio.run(service.get_current())
+
+    dropped_index_in_window = 12 - (HOURLY_COUNT - 24)
+    assert data.last_24h[dropped_index_in_window].pm10 is None
+    assert data.quality.invalid_values_dropped == 1
+
+
+def test_service_timeout():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("bağlantı zaman aşımı")
+
+    service = _make_service(handler)
+    with pytest.raises(OpenMeteoTimeoutError):
+        asyncio.run(service.get_current())
+
+
+def test_service_connection_error():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("bağlantı kurulamadı")
+
+    service = _make_service(handler)
+    with pytest.raises(OpenMeteoConnectionError):
+        asyncio.run(service.get_current())
+
+
+def test_service_http_500():
+    service = _make_service(lambda request: httpx.Response(500, text="boom"))
+    with pytest.raises(OpenMeteoHTTPError) as exc_info:
+        asyncio.run(service.get_current())
+    assert exc_info.value.status_code == 500
+
+
+def test_service_invalid_json():
+    service = _make_service(
+        lambda request: httpx.Response(200, text="<html>not json</html>")
+    )
+    with pytest.raises(OpenMeteoDataError):
+        asyncio.run(service.get_current())
+
+
+# ── Endpoint / sözleşme testleri ───────────────────────────────────
+
+
+def test_endpoint_contract_shape():
+    _override_dependency(_ok_handler)
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/air/current")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+
+    # ApiResponse zarfı
+    assert body["ok"] is True
+    assert body["usedFallback"] is False
+    assert body["error"] is None
+    assert body["data"] is not None
+
+    data = body["data"]
+    # AirQualitySnapshot (kısmi) alan adları — contracts.ts anahtarları
+    assert data["contractVersion"] == "0.1.0"
+    assert data["aqiStandard"] == "EU_AQI"
+    assert data["location"]["name"] == "Karabük"
+    assert data["location"]["coordinates"]["lat"] == 41.2
+    assert data["location"]["coordinates"]["elevationM"] == 302.0
+
+    # AirPoint alanları
+    assert set(data["current"].keys()) == {
+        "time", "pm2_5", "pm10", "no2", "so2", "co", "o3", "eaqi",
+    }
+    assert data["current"]["no2"] == 7.8  # nitrogen_dioxide eşlemesi
+    assert data["current"]["so2"] == 2.8  # sulphur_dioxide eşlemesi
+    assert data["current"]["co"] == 377.0  # carbon_monoxide eşlemesi
+    assert data["current"]["o3"] is None
+
+    assert isinstance(data["last24h"], list) and len(data["last24h"]) == 24
+
+    # Birimler API yanıtından korunur
+    assert data["units"]["pm2_5"] == "μg/m³"
+    assert data["units"]["no2"] == "μg/m³"
+    assert data["units"]["windSpeed"] == "km/h"
+
+    # DataQuality
+    assert data["quality"]["expectedPoints"] == 144
+    assert "invalidValuesDropped" in data["quality"]
+    assert "warnings" in data["quality"]
+
+    # Provenance: kaynak model verisi olarak işaretlenir
+    provenance = data["provenance"][0]
+    assert provenance["origin"] == "model"
+    assert "Open-Meteo" in provenance["source"]
+    assert provenance["fetchedAt"]
+    assert provenance["spatialResolutionKm"] == 11.0
+    assert provenance["note"]
+
+
+def test_both_paths_return_same_format():
+    _override_dependency(_ok_handler)
+    try:
+        with TestClient(app) as client:
+            contract_path = client.get("/api/air/current")
+            compat_path = client.get("/api/air-quality/current")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert contract_path.status_code == 200
+    assert compat_path.status_code == 200
+    assert contract_path.json()["data"] == compat_path.json()["data"]
+
+
+def test_endpoint_timeout_returns_504():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("bağlantı zaman aşımı")
+
+    _override_dependency(handler)
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/air/current")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 504
+    body = response.json()
+    assert body["ok"] is False
+    assert body["data"] is None
+    assert body["error"]["code"] == "UPSTREAM_UNAVAILABLE"
+    assert body["error"]["messageTr"]
+
+
+def test_endpoint_http_error_returns_502():
+    _override_dependency(lambda request: httpx.Response(500, text="boom"))
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/air/current")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "UPSTREAM_UNAVAILABLE"
+
+
+def test_endpoint_invalid_data_returns_502():
+    _override_dependency(
+        lambda request: httpx.Response(200, text="<html>not json</html>")
+    )
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/air-quality/current")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "INVALID_DATA"
+
+
+# ── Canlı API testi (yalnızca LIVE_API_TESTS=1 ile) ────────────────
+
+
+@pytest.mark.skipif(
+    not os.getenv("LIVE_API_TESTS"),
+    reason="Gerçek Open-Meteo çağrısı; LIVE_API_TESTS=1 ile etkinleşir",
+)
+def test_live_open_meteo_current():
+    async def run() -> Any:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            return await OpenMeteoAirQualityService(client).get_current()
+
+    data = asyncio.run(run())
+
+    # Değerler sabit varsayılmaz; yalnızca tür/aralık denetlenir.
+    assert data.provenance[0].origin == "model"
+    assert data.current.time
+    for field in ("pm2_5", "pm10", "no2", "so2", "co", "eaqi"):
+        value = getattr(data.current, field)
+        assert value is None or value >= 0
+    assert 1 <= len(data.last_24h) <= 24
+    assert data.units.pm2_5 == "μg/m³"
+    assert data.location.coordinates.lat == pytest.approx(41.2, abs=0.5)
