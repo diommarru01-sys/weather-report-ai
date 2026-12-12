@@ -8,7 +8,7 @@ işaretlenir. Eksik değerler None olarak taşınır; sıfır veya sahte veri
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Mapping, Optional, Tuple
 
 import httpx
@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.models.air_quality import (
     CONTRACT_VERSION,
     AirCurrentData,
+    AirHistoryData,
     AirPoint,
     Coordinates,
     DataQuality,
@@ -73,6 +74,10 @@ class OpenMeteoDataError(OpenMeteoError):
     """Yanıt bozuk ya da beklenmeyen alan yapısında."""
 
 
+class OpenMeteoDateRangeError(OpenMeteoError):
+    """İstenen tarih aralığı geçersiz ya da API sınırları dışında."""
+
+
 def _to_float(value: Any) -> Tuple[Optional[float], bool]:
     """Değeri float'a çevirir. Dönüş: (değer, geçersiz_mi).
 
@@ -113,12 +118,17 @@ class OpenMeteoAirQualityService:
             "forecast_days": 1,
         }
 
-    async def _fetch_raw(self) -> dict[str, Any]:
-        """API'ye istek gönderir ve ham sözlüğü döndürür."""
+    async def _fetch_raw(
+        self, params: Optional[dict[str, Any]] = None
+    ) -> dict[str, Any]:
+        """API'ye istek gönderir ve ham sözlüğü döndürür.
+
+        ``params`` verilmezse güncel-veri parametreleri kullanılır.
+        """
+        if params is None:
+            params = self._build_params()
         try:
-            response = await self._client.get(
-                self._base_url, params=self._build_params()
-            )
+            response = await self._client.get(self._base_url, params=params)
         except httpx.TimeoutException as exc:
             raise OpenMeteoTimeoutError(
                 "Open-Meteo isteği zaman aşımına uğradı"
@@ -129,10 +139,11 @@ class OpenMeteoAirQualityService:
             ) from exc
 
         if response.status_code != 200:
-            raise OpenMeteoHTTPError(
-                f"Open-Meteo HTTP {response.status_code} döndürdü",
-                status_code=response.status_code,
-            )
+            reason = self._error_reason(response)
+            message = f"Open-Meteo HTTP {response.status_code} döndürdü"
+            if reason:
+                message += f": {reason}"
+            raise OpenMeteoHTTPError(message, status_code=response.status_code)
 
         try:
             data = response.json()
@@ -156,6 +167,90 @@ class OpenMeteoAirQualityService:
                 "Open-Meteo yanıtında beklenmeyen alan yapısı"
             ) from exc
 
+    @staticmethod
+    def _error_reason(response: httpx.Response) -> Optional[str]:
+        """Hata yanıtındaki 'reason' alanını güvenle çıkarmayı dener."""
+        try:
+            body = response.json()
+        except ValueError:
+            return None
+        if isinstance(body, dict):
+            reason = body.get("reason")
+            if isinstance(reason, str):
+                return reason
+        return None
+
+    # ── Geçmiş veri ───────────────────────────────────────────────
+
+    async def get_history(self, start_date: str, end_date: str) -> AirHistoryData:
+        """Belirtilen tarih aralığı için saatlik geçmiş seri döndürür.
+
+        Aralık geçersizse veya Open-Meteo tarafından reddedilirse
+        (ör. verinin mevcut olduğu dönemin dışındaysa)
+        ``OpenMeteoDateRangeError`` yükselir.
+        """
+        start = self._parse_iso_date(start_date, "start_date")
+        end = self._parse_iso_date(end_date, "end_date")
+        if start > end:
+            raise OpenMeteoDateRangeError("start_date, end_date'den sonra olamaz")
+        if end > date.today():
+            raise OpenMeteoDateRangeError("end_date gelecekte olamaz")
+
+        params: dict[str, Any] = {
+            "latitude": settings.karabuk_lat,
+            "longitude": settings.karabuk_lon,
+            "hourly": ",".join(_FIELD_MAP),
+            "timezone": settings.timezone,
+            "start_date": start.isoformat(),
+            "end_date": end.isoformat(),
+        }
+        try:
+            raw = await self._fetch_raw(params)
+        except OpenMeteoHTTPError as exc:
+            if exc.status_code == 400:
+                raise OpenMeteoDateRangeError(
+                    f"İstenen tarih aralığı Open-Meteo tarafından desteklenmiyor ({exc})"
+                ) from exc
+            raise
+
+        try:
+            hourly_raw = raw.get("hourly")
+            if not isinstance(hourly_raw, dict):
+                raise OpenMeteoDataError("Yanıtta 'hourly' bölümü eksik")
+            points, invalid_dropped = self._hourly_series(hourly_raw)
+            if not points:
+                raise OpenMeteoDataError(
+                    "Belirtilen tarih aralığı için veri döndürülmedi"
+                )
+            requested_hours = (end - start).days * 24 + 24
+            return AirHistoryData(
+                start_date=start.isoformat(),
+                end_date=end.isoformat(),
+                location=self._build_location(raw),
+                units=self._build_units(raw),
+                hourly=points,
+                quality=self._build_quality(
+                    points, invalid_dropped, window_hours=requested_hours
+                ),
+                provenance=[self._build_provenance(raw)],
+            )
+        except OpenMeteoDataError:
+            raise
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise OpenMeteoDataError(
+                "Open-Meteo yanıtında beklenmeyen alan yapısı"
+            ) from exc
+
+    @staticmethod
+    def _parse_iso_date(value: str, name: str) -> date:
+        """YYYY-MM-DD biçimini doğrular; hatalıysa açık hata verir."""
+        try:
+            return date.fromisoformat(value)
+        except (TypeError, ValueError):
+            raise OpenMeteoDateRangeError(
+                f"{name} geçerli bir YYYY-MM-DD tarihi değil: {value!r}"
+            ) from None
+
     # ── Ayrıştırma ────────────────────────────────────────────────
 
     def _point_from_row(
@@ -173,35 +268,27 @@ class OpenMeteoAirQualityService:
         kwargs["o3"] = None  # bu aşamada istenmiyor
         return AirPoint(time=time, **kwargs), dropped
 
-    def _parse(self, raw: Mapping[str, Any]) -> AirCurrentData:
-        current_raw = raw.get("current")
-        hourly_raw = raw.get("hourly")
-        if not isinstance(current_raw, dict) or not isinstance(hourly_raw, dict):
-            raise OpenMeteoDataError("Yanıtta 'current'/'hourly' bölümü eksik")
+    def _hourly_series(
+        self, hourly_raw: Mapping[str, Any], cutoff_time: Optional[str] = None
+    ) -> Tuple[list[AirPoint], int]:
+        """Saatlik seriyi kronolojik AirPoint listesine çevirir.
 
-        current_time = current_raw.get("time")
-        if not isinstance(current_time, str) or not current_time:
-            raise OpenMeteoDataError("'current.time' eksik veya geçersiz")
-
+        ``cutoff_time`` verilirse yalnızca o zamana kadar olan satırlar
+        alınır. Dönüş: (noktalar, düşürülen geçersiz değer sayısı).
+        """
         times = hourly_raw.get("time")
         if not isinstance(times, list) or not times:
             raise OpenMeteoDataError("'hourly.time' eksik veya boş")
-
-        invalid_dropped = 0
-
-        current_point, dropped = self._point_from_row(current_time, current_raw)
-        invalid_dropped += dropped
-
-        # Saatlik seriler: yalnızca güncel saate kadar olanlar, son 24'ü.
-        series: list[AirPoint] = []
         columns: dict[str, Any] = {
             name: hourly_raw.get(name) for name in _FIELD_MAP
         }
+        points: list[AirPoint] = []
+        invalid_dropped = 0
         for index, timestamp in enumerate(times):
             if not isinstance(timestamp, str):
                 continue
-            if timestamp > current_time:  # ISO yerel saat; sözlük sırası geçerli
-                break
+            if cutoff_time is not None and timestamp > cutoff_time:
+                break  # ISO yerel saat; sözlük sırası geçerli
             row = {
                 name: (
                     values[index]
@@ -212,51 +299,67 @@ class OpenMeteoAirQualityService:
             }
             point, dropped = self._point_from_row(timestamp, row)
             invalid_dropped += dropped
-            series.append(point)
-        last24 = series[-24:]
+            points.append(point)
+        return points, invalid_dropped
 
-        quality = self._build_quality(last24, invalid_dropped)
-        units = self._build_units(raw)
-        provenance = self._build_provenance(raw)
+    def _build_location(self, raw: Mapping[str, Any]) -> LocationData:
+        return LocationData(
+            name="Karabük",
+            coordinates=Coordinates(
+                lat=_to_float(raw.get("latitude"))[0] or settings.karabuk_lat,
+                lon=_to_float(raw.get("longitude"))[0] or settings.karabuk_lon,
+                elevation_m=_to_float(raw.get("elevation"))[0],
+            ),
+        )
+
+    def _parse(self, raw: Mapping[str, Any]) -> AirCurrentData:
+        current_raw = raw.get("current")
+        hourly_raw = raw.get("hourly")
+        if not isinstance(current_raw, dict) or not isinstance(hourly_raw, dict):
+            raise OpenMeteoDataError("Yanıtta 'current'/'hourly' bölümü eksik")
+
+        current_time = current_raw.get("time")
+        if not isinstance(current_time, str) or not current_time:
+            raise OpenMeteoDataError("'current.time' eksik veya geçersiz")
+
+        current_point, dropped_current = self._point_from_row(current_time, current_raw)
+        series, dropped_series = self._hourly_series(
+            hourly_raw, cutoff_time=current_time
+        )
+        last24 = series[-24:]
 
         return AirCurrentData(
             contract_version=CONTRACT_VERSION,
-            location=LocationData(
-                name="Karabük",
-                coordinates=Coordinates(
-                    lat=_to_float(raw.get("latitude"))[0] or settings.karabuk_lat,
-                    lon=_to_float(raw.get("longitude"))[0] or settings.karabuk_lon,
-                    elevation_m=_to_float(raw.get("elevation"))[0],
-                ),
-            ),
-            units=units,
+            location=self._build_location(raw),
+            units=self._build_units(raw),
             current=current_point,
             last_24h=last24,
-            quality=quality,
-            provenance=[provenance],
+            quality=self._build_quality(last24, dropped_current + dropped_series),
+            provenance=[self._build_provenance(raw)],
         )
 
     def _build_quality(
-        self, last24: list[AirPoint], invalid_dropped: int
+        self, points: list[AirPoint], invalid_dropped: int, window_hours: int = 24
     ) -> DataQuality:
-        expected = 24 * len(_SERIES_FIELDS)
+        expected = window_hours * len(_SERIES_FIELDS)
         present = sum(
             1
-            for point in last24
+            for point in points
             for field in _SERIES_FIELDS
             if getattr(point, field) is not None
         )
         missing = [
             field
             for field in _MISSING_CANDIDATES
-            if any(getattr(point, field) is None for point in last24)
+            if any(getattr(point, field) is None for point in points)
         ]
         warnings: list[str] = [
             "Ozon (O3) bu aşamada Open-Meteo'dan istenmedi; o3 alanı null."
         ]
-        if len(last24) < 24:
+        if len(points) < window_hours:
             warnings.append(
-                f"Open-Meteo 24 saatten az veri döndürdü (n={len(last24)})."
+                f"Open-Meteo beklenenden az veri döndürdü "
+                f"(n={len(points)}, beklenen={window_hours} saat)."
             )
         completeness = round(present / expected, 4) if expected else 0.0
         return DataQuality(

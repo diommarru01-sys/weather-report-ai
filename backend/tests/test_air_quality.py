@@ -301,8 +301,139 @@ def test_endpoint_invalid_data_returns_502():
     assert response.json()["error"]["code"] == "INVALID_DATA"
 
 
-# ── Canlı API testi (yalnızca LIVE_API_TESTS=1 ile) ────────────────
+# ── Geçmiş veri endpoint testleri ──────────────────────────────────
 
+HISTORY_DAYS = 2  # 2025-12-01 ... 2025-12-02 (48 saat)
+
+
+def _history_payload() -> dict[str, Any]:
+    times = [f"2025-12-01T{h:02d}:00" for h in range(24)] + [
+        f"2025-12-02T{h:02d}:00" for h in range(24)
+    ]
+    n = len(times)
+    return {
+        "latitude": 41.2,
+        "longitude": 32.600002,
+        "elevation": 302.0,
+        "utc_offset_seconds": 10800,
+        "timezone": "Europe/Istanbul",
+        "hourly_units": {
+            "time": "iso8601",
+            "pm2_5": "μg/m³",
+            "pm10": "μg/m³",
+            "nitrogen_dioxide": "μg/m³",
+            "sulphur_dioxide": "μg/m³",
+            "carbon_monoxide": "μg/m³",
+            "european_aqi": "EAQI",
+        },
+        "hourly": {
+            "time": times,
+            "pm2_5": [15.0 + (i % 10) for i in range(n)],
+            "pm10": [25.0 + (i % 12) for i in range(n)],
+            "nitrogen_dioxide": [4.0 + (i % 5) for i in range(n)],
+            "sulphur_dioxide": [2.0 + (i % 3) for i in range(n)],
+            "carbon_monoxide": [240.0 + i for i in range(n)],
+            "european_aqi": [35 + (i % 15) for i in range(n)],
+        },
+    }
+
+
+def test_history_endpoint_success():
+    _override_dependency(lambda request: httpx.Response(200, json=_history_payload()))
+    try:
+        with TestClient(app) as client:
+            response = client.get(
+                "/api/air/history",
+                params={"start_date": "2025-12-01", "end_date": "2025-12-02"},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+    assert body["error"] is None
+    data = body["data"]
+    assert data["startDate"] == "2025-12-01"
+    assert data["endDate"] == "2025-12-02"
+    assert data["contractVersion"] == "0.1.0"
+    assert data["provenance"][0]["origin"] == "model"
+    assert data["units"]["pm2_5"] == "μg/m³"
+    assert len(data["hourly"]) == HISTORY_DAYS * 24
+    # kronolojik sıra
+    times = [point["time"] for point in data["hourly"]]
+    assert times == sorted(times)
+    assert data["hourly"][0]["pm2_5"] == 15.0
+    assert data["quality"]["expectedPoints"] == HISTORY_DAYS * 24 * 6
+
+
+def test_history_endpoint_invalid_date_format_returns_400():
+    _override_dependency(lambda request: httpx.Response(200, json=_history_payload()))
+    try:
+        with TestClient(app) as client:
+            response = client.get(
+                "/api/air/history",
+                params={"start_date": "2025-13-01", "end_date": "2025-12-02"},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 400
+    body = response.json()
+    assert body["ok"] is False
+    assert body["error"]["code"] == "INVALID_DATA"
+    assert "tarih" in body["error"]["messageTr"]
+
+
+def test_history_endpoint_future_end_date_returns_400():
+    _override_dependency(lambda request: httpx.Response(200, json=_history_payload()))
+    try:
+        with TestClient(app) as client:
+            response = client.get(
+                "/api/air/history",
+                params={"start_date": "2025-12-01", "end_date": "2030-01-01"},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "INVALID_DATA"
+
+
+def test_history_endpoint_start_after_end_returns_400():
+    _override_dependency(lambda request: httpx.Response(200, json=_history_payload()))
+    try:
+        with TestClient(app) as client:
+            response = client.get(
+                "/api/air/history",
+                params={"start_date": "2025-12-02", "end_date": "2025-12-01"},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "INVALID_DATA"
+
+
+def test_history_endpoint_timeout_returns_504():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("bağlantı zaman aşımı")
+
+    _override_dependency(handler)
+    try:
+        with TestClient(app) as client:
+            response = client.get(
+                "/api/air/history",
+                params={"start_date": "2025-12-01", "end_date": "2025-12-02"},
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 504
+    assert response.json()["error"]["code"] == "UPSTREAM_UNAVAILABLE"
+
+
+# ── Canlı API testi (yalnızca LIVE_API_TESTS=1 ile) ────────────────
 
 @pytest.mark.skipif(
     not os.getenv("LIVE_API_TESTS"),

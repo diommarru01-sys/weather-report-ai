@@ -6,7 +6,7 @@ ile tanımlanmıştır. Eksik değerler daima null'dur; asla 0 veya uydurma bir
 sayı kullanılmaz.
 """
 
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -102,6 +102,30 @@ class AirCurrentData(BaseModel):
     provenance: List[Provenance]
 
 
+class AirHistoryData(BaseModel):
+    """Geçmiş saatlik hava kalitesi serisi (Open-Meteo / CAMS model verisi).
+
+    Kronolojik sıradadır; eksik değerler null'dur. Mevcut sözleşme
+    alanlarını (AirPoint, Units, DataQuality, Provenance) yeniden kullanır.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    contract_version: str = Field(
+        default=CONTRACT_VERSION, serialization_alias="contractVersion"
+    )
+    location: LocationData
+    aqi_standard: Literal["EU_AQI"] = Field(
+        default="EU_AQI", serialization_alias="aqiStandard"
+    )
+    start_date: str = Field(serialization_alias="startDate")
+    end_date: str = Field(serialization_alias="endDate")
+    units: Units
+    hourly: List[AirPoint]
+    quality: DataQuality
+    provenance: List[Provenance]
+
+
 class ApiError(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -117,6 +141,6 @@ class AirQualityResponse(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     ok: bool
-    data: Optional[AirCurrentData] = None
+    data: Optional[Union[AirCurrentData, AirHistoryData]] = None
     error: Optional[ApiError] = None
     used_fallback: bool = Field(default=False, serialization_alias="usedFallback")
