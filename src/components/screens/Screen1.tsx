@@ -29,15 +29,25 @@ const compass = (deg: number | null) =>
   deg == null ? "—" : ["K", "KD", "D", "GD", "G", "GB", "B", "KB"][Math.round(deg / 45) % 8];
 
 export function Screen1() {
-  const { response, loading, error, isSample } = useApi("/api/air/current");
-  if (loading) return <Loading />;
+  const { response, loading, error, isSample, retry } = useApi("/api/air/current");
+  if (loading) return <Loading label="Karabük hava kalitesi verisi alınıyor…" />;
   const d = response?.data;
-  if (!d) return <ErrorBox>{error ?? "Veri alınamadı."}</ErrorBox>;
+  if (!d)
+    return (
+      <ErrorBox
+        onRetry={retry}
+        hint={isSample ? undefined : "Backend'in çalıştığından ve NEXT_PUBLIC_API_BASE adresinin doğru olduğundan emin olun. Örnek veri gösterilmez."}
+      >
+        {error ?? "Veri alınamadı."}
+      </ErrorBox>
+    );
 
   const cat = categoryForIndex(d.current.eaqi);
   const color = cat?.color ?? "#475569";
-  const hasModelGridOnly = d.stations.every((s) => s.kind === "model_grid");
-  const lastWeather = d.weather[d.weather.length - 1] ?? null;
+  const stations = d.stations ?? [];
+  const hasModelGridOnly = stations.every((s) => s.kind === "model_grid");
+  const lastWeather = d.weather?.[d.weather.length - 1] ?? null;
+  const noWeather = !lastWeather;
   const main = d.provenance[0];
 
   return (
@@ -64,8 +74,8 @@ export function Screen1() {
               <p className="mt-1 text-xs text-fg-mute">İndeks standardı: EU AQI (Avrupa Çevre Ajansı). Değer zamanı: {formatTime(d.current.time)}.</p>
             </div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <MetricCard label="Rüzgâr" value={lastWeather?.windSpeed ?? "—"} unit="km/sa" sub={`${compass(lastWeather?.windDirection ?? null)} yönünden`} accent="#22d3ee" />
-              <MetricCard label="Sıcaklık" value={lastWeather?.temperature ?? "—"} unit="°C" accent="#34d399" />
+              <MetricCard label="Rüzgâr" value={lastWeather?.windSpeed ?? "—"} unit={noWeather ? undefined : "km/sa"} sub={noWeather ? "Bu kaynakta rüzgâr verisi yok" : `${compass(lastWeather?.windDirection ?? null)} yönünden`} accent="#22d3ee" />
+              <MetricCard label="Sıcaklık" value={lastWeather?.temperature ?? "—"} unit={noWeather ? undefined : "°C"} sub={noWeather ? "Bu kaynakta sıcaklık verisi yok" : undefined} accent="#34d399" />
               <MetricCard label="Veri tamlığı" value={`%${Math.round(d.quality.completeness * 100)}`} sub={d.quality.missing.length ? `Eksik: ${d.quality.missing.join(", ")}` : "Eksik yok"} accent="#fbbf24" />
               <MetricCard label="Kaynak türü" value={<span className="text-xl">{main || isSample ? <DataKindBadge isSample={isSample} origin={main?.origin} /> : "—"}</span>} sub={isSample ? "gerçek ölçüm veya model değil" : "bölgesel model, istasyon değil"} accent="#a78bfa" />
             </div>
@@ -83,7 +93,7 @@ export function Screen1() {
           </div>
         )}
         <MapView
-          stations={d.stations}
+          stations={stations}
           wind={lastWeather}
           center={d.location.coordinates}
           color={color}
@@ -92,14 +102,14 @@ export function Screen1() {
             categoryLabel: cat?.labelTr ?? "Veri yok",
             time: formatTime(d.current.time),
             source: main?.source ?? "—",
-            kind: isSample ? "örnek (sentetik) veri" : main?.origin === "model" ? "bölgesel model verisi" : (main?.origin ?? "—"),
+            kind: isSample ? "örnek (sentetik) veri" : main?.origin === "model" ? "bölgesel model verisi (istasyon ölçümü değil)" : (main?.origin ?? "—"),
           }}
         />
         <div className="mt-3 space-y-2">
           <Legend items={[{ color, label: "Sembolik çember: konum ve güncel AQI rengi", dashed: true }]} />
           <p className="text-xs text-fg-mute">
             Çember yalnızca noktayı işaretleyen <strong className="text-fg-soft">sembolik bir gösterimdir</strong>. Gerçek kirlilik yayılım sınırı, etki alanı veya istasyon
-            kapsama alanı <strong className="text-fg-soft">değildir</strong>; yarıçapı bir mesafe ifade etmez. Ayrıntı için çembere tıklayın. Ok, rüzgârın esme yönünü gösterir.
+            kapsama alanı <strong className="text-fg-soft">değildir</strong>; yarıçapı bir mesafe ifade etmez. Ayrıntı için çembere tıklayın.{noWeather ? " Bu veri kaynağında rüzgâr bilgisi olmadığı için rüzgâr oku gösterilmiyor." : " Ok, rüzgârın esme yönünü gösterir."}
           </p>
         </div>
       </Card>

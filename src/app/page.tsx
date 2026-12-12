@@ -24,9 +24,8 @@ type TabId = (typeof TABS)[number]["id"];
 export default function Home() {
   const [tab, setTab] = useState<TabId>("now");
   const active = TABS.find((t) => t.id === tab)!;
-  const sampleMode = process.env.NEXT_PUBLIC_API_MODE !== "live";
-  // Same shared snapshot every screen reads (see useApi cache).
-  const { response } = useApi("/api/air/current");
+    // Same shared snapshot every screen reads (see useApi cache).
+  const { response, isSample: airIsSample, error: airError, loading: airLoading } = useApi("/api/air/current");
   const snapshotTime = response?.data?.provenance[0]?.fetchedAt;
 
   return (
@@ -46,8 +45,8 @@ export default function Home() {
         </div>
         <div className="ml-auto flex items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-2 rounded-full bg-ink-800 px-3 py-1.5 ring-1 ring-line">
-            <span className={`h-2 w-2 rounded-full ${sampleMode ? "bg-amber-signal" : "bg-mint"}`} aria-hidden />
-            {sampleMode ? "Örnek (sentetik) veri" : "Canlı model verisi"}
+            <span className={`h-2 w-2 rounded-full ${airIsSample || airError ? "bg-amber-signal" : "bg-mint"}`} aria-hidden />
+            {airIsSample ? "Örnek (sentetik) veri" : airLoading ? "Backend'e bağlanılıyor…" : airError ? "Backend bağlantısı yok" : "Bugün: canlı model verisi · diğer ekranlar: örnek"}
           </span>
           {snapshotTime && (
             <span className="rounded-full bg-ink-800 px-3 py-1.5 text-fg-soft ring-1 ring-line">

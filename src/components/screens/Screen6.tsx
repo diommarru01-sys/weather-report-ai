@@ -32,8 +32,8 @@ function Plan({ title, tone, items }: { title: string; tone: string; items: stri
   );
 }
 
-function ReportBody({ req }: { req: { snapshot: AirQualitySnapshot; sources: SourceAnalysis; priorities: PriorityList } }) {
-  const { response, loading, error, isSample } = useApi("/api/report", req);
+function ReportBody({ req, airIsLive }: { req: { snapshot: AirQualitySnapshot; sources: SourceAnalysis; priorities: PriorityList }; airIsLive: boolean }) {
+  const { response, loading, error, isSample } = useApi("/api/report");
   const [copied, setCopied] = useState(false);
   if (loading) return <p className="p-6 text-fg-mute">Rapor hazırlanıyor…</p>;
   const r = response?.data;
@@ -46,7 +46,14 @@ function ReportBody({ req }: { req: { snapshot: AirQualitySnapshot; sources: Sou
 
   return (
     <div className="space-y-5">
-      <div className="no-print space-y-3">{isSample && <SampleBanner />}</div>
+      <div className="no-print space-y-3">
+        {isSample && <SampleBanner />}
+        {isSample && airIsLive && (
+          <Alert tone="amber" title="Dikkat:">
+            Bu rapor örnek (sentetik) verilerden oluşturulmuştur; Bugün ekranındaki canlı model verisiyle eşleşmez.
+          </Alert>
+        )}
+      </div>
 
       <Card glow>
         <div className="flex flex-wrap items-start gap-3">
@@ -117,5 +124,11 @@ export function Screen6() {
   if (a.loading || b.loading || c.loading) return <Loading />;
   const snapshot = a.response?.data, sources = b.response?.data, priorities = c.response?.data;
   if (!snapshot || !sources || !priorities) return <ErrorBox>{a.error ?? b.error ?? c.error ?? "Rapor için gerekli veriler alınamadı."}</ErrorBox>;
-  return <ReportBody req={{ snapshot, sources, priorities }} />;
+  const full: AirQualitySnapshot = {
+    ...snapshot,
+    weather: snapshot.weather ?? [],
+    stations: snapshot.stations ?? [],
+    currentCategory: snapshot.currentCategory ?? null,
+  };
+  return <ReportBody req={{ snapshot: full, sources, priorities }} airIsLive={!a.isSample} />;
 }

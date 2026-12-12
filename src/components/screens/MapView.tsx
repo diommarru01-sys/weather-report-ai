@@ -17,12 +17,15 @@ const compass = (deg: number | null) =>
 
 function centerIcon(color: string, windFrom: number | null) {
   // Wind direction is where the wind comes FROM; the arrow points where it blows TO.
-  const rot = windFrom == null ? 0 : (windFrom + 180) % 360;
+  const arrow =
+    windFrom == null
+      ? `<span style="display:block;width:10px;height:10px;border-radius:50%;background:${color}"></span>`
+      : `<span style="display:block;font-size:20px;line-height:1;color:#e8f0ff;transform:rotate(${(windFrom + 180) % 360}deg)">↑</span>`;
   return L.divIcon({
     className: "",
     iconSize: [36, 36],
     iconAnchor: [18, 18],
-    html: `<div style="width:36px;height:36px;border-radius:50%;background:#0a1428;border:2px solid ${color};display:flex;align-items:center;justify-content:center"><span style="display:block;font-size:20px;line-height:1;color:#e8f0ff;transform:rotate(${rot}deg)">↑</span></div>`,
+    html: `<div style="width:36px;height:36px;border-radius:50%;background:#0a1428;border:2px solid ${color};display:flex;align-items:center;justify-content:center">${arrow}</div>`,
   });
 }
 
@@ -40,7 +43,10 @@ function InfoPopup({ info, wind, name }: { info: MapInfo; wind: WeatherPoint | n
         <strong>Kaynak:</strong> {info.source}
       </div>
       <div>
-        <strong>Rüzgâr:</strong> {wind?.windSpeed ?? "—"} km/sa, {compass(wind?.windDirection ?? null)} yönünden ({wind?.windDirection ?? "—"}°)
+        <strong>Rüzgâr:</strong>{" "}
+        {wind?.windSpeed == null && wind?.windDirection == null
+          ? "Bu veri kaynağında rüzgâr bilgisi yok"
+          : `${wind?.windSpeed ?? "—"} km/sa, ${compass(wind?.windDirection ?? null)} yönünden (${wind?.windDirection ?? "—"}°)`}
       </div>
       <div>
         <strong>Zaman:</strong> {info.time}
@@ -76,6 +82,13 @@ export default function MapView({
           <InfoPopup info={info} wind={wind} />
         </Popup>
       </CircleMarker>
+      {stations.length === 0 && (
+        <Marker position={[center.lat, center.lon]} icon={centerIcon(color, wind?.windDirection ?? null)}>
+          <Popup maxWidth={240} autoPanPaddingTopLeft={[16, 90]} autoPanPaddingBottomRight={[16, 16]}>
+            <InfoPopup info={info} wind={wind} name="Model noktası (ölçüm istasyonu değil)" />
+          </Popup>
+        </Marker>
+      )}
       {stations.map((s) => (
         <Marker key={s.id} position={[s.coordinates.lat, s.coordinates.lon]} icon={centerIcon(color, wind?.windDirection ?? null)}>
           <Popup maxWidth={240} autoPanPaddingTopLeft={[16, 90]} autoPanPaddingBottomRight={[16, 16]}>

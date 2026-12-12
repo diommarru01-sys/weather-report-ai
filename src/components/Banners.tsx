@@ -53,12 +53,34 @@ export function ProvenanceList({ items, sample = false }: { items: Provenance[];
   );
 }
 
-export function ErrorBox({ children }: { children: React.ReactNode }) {
-  return <Alert tone="red" role="alert">{children}</Alert>;
+export function ErrorBox({ children, onRetry, hint }: { children: React.ReactNode; onRetry?: () => void; hint?: string }) {
+  return (
+    <div className="space-y-3">
+      <Alert tone="red" role="alert" title="Veri alınamadı.">
+        {children}
+      </Alert>
+      {hint && <p className="text-xs text-fg-mute">{hint}</p>}
+      {onRetry && (
+        <button onClick={onRetry} className="rounded-lg bg-ink-800 px-3.5 py-2 text-sm font-semibold text-fg ring-1 ring-line hover:bg-ink-700">
+          Yeniden dene
+        </button>
+      )}
+    </div>
+  );
 }
 
-export function Loading() {
-  return <p className="p-6 text-fg-mute">Yükleniyor…</p>;
+export function Loading({ label = "Yükleniyor…" }: { label?: string }) {
+  return (
+    <div role="status" aria-live="polite" className="space-y-3 p-2">
+      <div className="h-40 animate-pulse rounded-2xl bg-ink-800/70" />
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {Array.from({ length: 6 }).map((_, i) => (
+          <div key={i} className="h-24 animate-pulse rounded-xl bg-ink-800/70" />
+        ))}
+      </div>
+      <p className="text-sm text-fg-mute">{label}</p>
+    </div>
+  );
 }
 
 export function formatTime(iso: string): string {
