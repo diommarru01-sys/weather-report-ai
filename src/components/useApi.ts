@@ -51,6 +51,35 @@ export interface ApiState<T> {
   isSample: boolean;
 }
 
+/**
+ * One shared snapshot per session: every screen reads the same response for a
+ * given endpoint, so numbers and timestamps cannot differ between tabs.
+ * Failed requests are not cached, so a later visit can retry.
+ */
+const cache = new Map<string, Promise<ApiResponse<unknown> | null>>();
+
+function load<P extends Path>(path: P, body?: unknown): Promise<ApiResponse<Endpoints[P]> | null> {
+  const hit = cache.get(path);
+  if (hit) return hit as Promise<ApiResponse<Endpoints[P]> | null>;
+  let p: Promise<ApiResponse<Endpoints[P]> | null>;
+  if (MODE === "mock") {
+    p = Promise.resolve(mocks[path]());
+  } else {
+    const init: RequestInit | undefined =
+      path === "/api/report"
+        ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) }
+        : undefined;
+    p = fetch(`${BASE}${path}`, init)
+      .then((r) => r.json() as Promise<ApiResponse<Endpoints[P]>>)
+      .catch(() => null);
+    p.then((r) => {
+      if (r === null) cache.delete(path);
+    });
+  }
+  cache.set(path, p);
+  return p;
+}
+
 export function useApi<P extends Path>(path: P, body?: unknown): ApiState<Endpoints[P]> {
   const [state, setState] = useState<ApiState<Endpoints[P]>>({
     response: null,
@@ -61,30 +90,15 @@ export function useApi<P extends Path>(path: P, body?: unknown): ApiState<Endpoi
 
   useEffect(() => {
     let cancelled = false;
-    if (MODE === "mock") {
-      const t = setTimeout(() => {
-        if (!cancelled)
-          setState({ response: mocks[path](), loading: false, error: null, isSample: true });
-      }, 150);
-      return () => {
-        cancelled = true;
-        clearTimeout(t);
-      };
-    }
-    const init: RequestInit | undefined =
-      path === "/api/report"
-        ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) }
-        : undefined;
-    fetch(`${BASE}${path}`, init)
-      .then((r) => r.json() as Promise<ApiResponse<Endpoints[P]>>)
-      .then((response) => {
-        if (!cancelled)
-          setState({ response, loading: false, error: response.error?.messageTr ?? null, isSample: false });
-      })
-      .catch(() => {
-        if (!cancelled)
-          setState({ response: null, loading: false, error: "Veri sunucusuna ulaşılamadı.", isSample: false });
+    load(path, body).then((response) => {
+      if (cancelled) return;
+      setState({
+        response,
+        loading: false,
+        error: response === null ? "Veri sunucusuna ulaşılamadı." : (response.error?.messageTr ?? null),
+        isSample: MODE === "mock",
       });
+    });
     return () => {
       cancelled = true;
     };

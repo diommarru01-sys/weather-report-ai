@@ -3,7 +3,7 @@
 import dynamic from "next/dynamic";
 import type { EaqiCategoryId } from "@/lib/contracts";
 import { useApi } from "../useApi";
-import { ErrorBox, FallbackBanner, Loading, OriginBadge, ProvenanceList, SampleBanner, formatTime } from "../Banners";
+import { DataKindBadge, ErrorBox, FallbackBanner, Loading, ProvenanceList, SampleBanner, formatTime } from "../Banners";
 import { categoryForIndex, textOn } from "../eaqi";
 import { Alert, Badge, Card, Legend, MetricCard, SectionHeader } from "../ui";
 import { AqiGauge } from "./AqiGauge";
@@ -15,8 +15,6 @@ const MapView = dynamic(() => import("./MapView"), {
   ssr: false,
   loading: () => <div className="h-80 animate-pulse rounded-xl bg-ink-800 sm:h-96" />,
 });
-
-const DEFAULT_RADIUS_KM = 11; // CAMS Europe grid via Open-Meteo, ~11 km (see contracts.ts)
 
 const SUMMARY: Record<EaqiCategoryId, string> = {
   good: "Hava kalitesi iyi; belirgin bir kirlilik işareti yok.",
@@ -40,7 +38,6 @@ export function Screen1() {
   const color = cat?.color ?? "#475569";
   const hasModelGridOnly = d.stations.every((s) => s.kind === "model_grid");
   const lastWeather = d.weather[d.weather.length - 1] ?? null;
-  const radiusKm = d.provenance.find((p) => p.spatialResolutionKm)?.spatialResolutionKm ?? DEFAULT_RADIUS_KM;
   const main = d.provenance[0];
 
   return (
@@ -70,7 +67,7 @@ export function Screen1() {
               <MetricCard label="Rüzgâr" value={lastWeather?.windSpeed ?? "—"} unit="km/sa" sub={`${compass(lastWeather?.windDirection ?? null)} yönünden`} accent="#22d3ee" />
               <MetricCard label="Sıcaklık" value={lastWeather?.temperature ?? "—"} unit="°C" accent="#34d399" />
               <MetricCard label="Veri tamlığı" value={`%${Math.round(d.quality.completeness * 100)}`} sub={d.quality.missing.length ? `Eksik: ${d.quality.missing.join(", ")}` : "Eksik yok"} accent="#fbbf24" />
-              <MetricCard label="Kaynak türü" value={<span className="text-xl">{main ? <OriginBadge origin={main.origin} /> : "—"}</span>} sub="bölgesel model, istasyon değil" accent="#a78bfa" />
+              <MetricCard label="Kaynak türü" value={<span className="text-xl">{main || isSample ? <DataKindBadge isSample={isSample} origin={main?.origin} /> : "—"}</span>} sub={isSample ? "gerçek ölçüm veya model değil" : "bölgesel model, istasyon değil"} accent="#a78bfa" />
             </div>
           </div>
         </div>
@@ -79,23 +76,30 @@ export function Screen1() {
       <PollutantCards current={d.current} units={d.units} />
 
       <Card>
-        <SectionHeader title="Konum, rüzgâr ve model etki alanı" hint="Karabük merkez noktası" right={<Badge tone="cyan">görsel temsil</Badge>} />
+        <SectionHeader title="Konum ve rüzgâr" hint="Karabük merkez noktası" right={<Badge tone="cyan">sembolik gösterim</Badge>} />
         {hasModelGridOnly && (
           <div className="mb-3">
             <Alert tone="amber">Gösterilen nokta resmî bir ölçüm istasyonu değil, bölgesel model ızgara noktasıdır.</Alert>
           </div>
         )}
-        <MapView stations={d.stations} wind={lastWeather} center={d.location.coordinates} color={color} radiusKm={radiusKm} />
+        <MapView
+          stations={d.stations}
+          wind={lastWeather}
+          center={d.location.coordinates}
+          color={color}
+          info={{
+            eaqi: d.current.eaqi,
+            categoryLabel: cat?.labelTr ?? "Veri yok",
+            time: formatTime(d.current.time),
+            source: main?.source ?? "—",
+            kind: isSample ? "örnek (sentetik) veri" : main?.origin === "model" ? "bölgesel model verisi" : (main?.origin ?? "—"),
+          }}
+        />
         <div className="mt-3 space-y-2">
-          <Legend
-            items={[
-              { color, label: `Model temsil alanı (~${radiusKm} km hücrenin yarıçapı)`, dashed: true },
-              { color, label: "Rüzgâr altı yönü (görsel yön ipucu)" },
-            ]}
-          />
+          <Legend items={[{ color, label: "Sembolik çember: konum ve güncel AQI rengi", dashed: true }]} />
           <p className="text-xs text-fg-mute">
-            Çember ve gölgeli bölge <strong className="text-fg-soft">resmî istasyon kapsama alanı değildir</strong>; modelin bu noktayı temsil ettiği yaklaşık alanı ve rüzgârın taşıdığı yönü
-            sezgisel biçimde gösterir. Ok, rüzgârın esme yönünü gösterir.
+            Çember yalnızca noktayı işaretleyen <strong className="text-fg-soft">sembolik bir gösterimdir</strong>. Gerçek kirlilik yayılım sınırı, etki alanı veya istasyon
+            kapsama alanı <strong className="text-fg-soft">değildir</strong>; yarıçapı bir mesafe ifade etmez. Ayrıntı için çembere tıklayın. Ok, rüzgârın esme yönünü gösterir.
           </p>
         </div>
       </Card>
@@ -110,7 +114,7 @@ export function Screen1() {
 
       <Card>
         <SectionHeader title="Veri kaynağı" />
-        <ProvenanceList items={d.provenance} />
+        <ProvenanceList items={d.provenance} sample={isSample} />
         {d.quality.warnings.length > 0 && (
           <ul className="mt-2 list-disc pl-5 text-xs text-amber-signal">
             {d.quality.warnings.map((w, i) => (

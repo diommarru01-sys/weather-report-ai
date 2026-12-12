@@ -152,7 +152,7 @@ export function Screen2() {
 
       <Card>
         <SectionHeader title="Veri kaynağı" hint={`Analiz ${d.features.sampleHours} saatlik veriye dayanıyor`} />
-        <ProvenanceList items={d.provenance} />
+        <ProvenanceList items={d.provenance} sample={isSample} />
       </Card>
     </div>
   );

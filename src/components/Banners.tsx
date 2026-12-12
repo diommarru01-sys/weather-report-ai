@@ -14,6 +14,13 @@ export function OriginBadge({ origin }: { origin: DataOrigin }) {
   return <Badge tone={o.tone}>{o.label}</Badge>;
 }
 
+/** Distinguishes synthetic sample data from real model/forecast data and live fallback. */
+export function DataKindBadge({ isSample, origin }: { isSample: boolean; origin?: DataOrigin }) {
+  if (isSample) return <Badge tone="amber">örnek (sentetik) veri</Badge>;
+  if (!origin) return null;
+  return <OriginBadge origin={origin} />;
+}
+
 export function SampleBanner() {
   return (
     <Alert tone="amber" role="status" title="⚠ Örnek veri.">
@@ -30,12 +37,12 @@ export function FallbackBanner() {
   );
 }
 
-export function ProvenanceList({ items }: { items: Provenance[] }) {
+export function ProvenanceList({ items, sample = false }: { items: Provenance[]; sample?: boolean }) {
   return (
     <ul className="space-y-1.5 text-xs text-fg-soft">
       {items.map((p, i) => (
         <li key={i} className="flex flex-wrap items-center gap-2">
-          <OriginBadge origin={p.origin} />
+          <DataKindBadge isSample={sample} origin={p.origin} />
           <span>{p.source}</span>
           <span className="text-fg-mute">·</span>
           <time dateTime={p.fetchedAt}>{formatTime(p.fetchedAt)}</time>

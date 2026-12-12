@@ -12,16 +12,16 @@ const LABELS: Array<{ id: Pollutant; name: string; hint: string; accent: string 
 
 export function PollutantCards({ current, units }: { current: AirPoint; units: Units }) {
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      {LABELS.filter((l) => l.id !== "o3" || current.o3 != null).map((l) => {
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+      {LABELS.map((l) => {
         const v = current[l.id];
         return (
           <MetricCard
             key={l.id}
             label={l.name}
             accent={l.accent}
-            value={v == null ? <span className="text-lg text-fg-mute">Veri yok</span> : v}
-            unit={units[l.id]}
+            value={v == null ? <span className="text-base font-semibold text-fg-mute">Veri mevcut değil</span> : v}
+            unit={v == null ? undefined : units[l.id]}
             sub={l.hint}
           />
         );

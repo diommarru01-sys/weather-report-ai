@@ -92,7 +92,7 @@ export function Screen3() {
       })}
       <Card>
         <SectionHeader title="Veri kaynağı" />
-        <ProvenanceList items={d.provenance} />
+        <ProvenanceList items={d.provenance} sample={isSample} />
       </Card>
     </div>
   );

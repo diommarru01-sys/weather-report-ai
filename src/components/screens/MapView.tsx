@@ -1,27 +1,55 @@
 "use client";
 
 import L from "leaflet";
-import { Circle, MapContainer, Marker, Polygon, Popup, TileLayer } from "react-leaflet";
+import { CircleMarker, MapContainer, Marker, Popup, TileLayer } from "react-leaflet";
 import type { Station, WeatherPoint } from "@/lib/contracts";
 
-/** Offset a lat/lon by distance (m) along a bearing (deg, 0 = north). Small-distance approximation. */
-function offset(lat: number, lon: number, bearingDeg: number, distM: number): [number, number] {
-  const b = (bearingDeg * Math.PI) / 180;
-  return [
-    lat + (distM * Math.cos(b)) / 111_320,
-    lon + (distM * Math.sin(b)) / (111_320 * Math.cos((lat * Math.PI) / 180)),
-  ];
+export interface MapInfo {
+  eaqi: number | null;
+  categoryLabel: string;
+  time: string;
+  source: string;
+  kind: string;
 }
+
+const compass = (deg: number | null) =>
+  deg == null ? "—" : ["K", "KD", "D", "GD", "G", "GB", "B", "KB"][Math.round(deg / 45) % 8];
 
 function centerIcon(color: string, windFrom: number | null) {
   // Wind direction is where the wind comes FROM; the arrow points where it blows TO.
   const rot = windFrom == null ? 0 : (windFrom + 180) % 360;
   return L.divIcon({
     className: "",
-    iconSize: [40, 40],
-    iconAnchor: [20, 20],
-    html: `<div class="nefes-pulse" style="width:40px;height:40px;border-radius:50%;background:#0a1428;border:2px solid ${color};display:flex;align-items:center;justify-content:center;box-shadow:0 0 18px ${color}"><span style="display:block;font-size:22px;line-height:1;color:#e8f0ff;transform:rotate(${rot}deg)">↑</span></div>`,
+    iconSize: [36, 36],
+    iconAnchor: [18, 18],
+    html: `<div style="width:36px;height:36px;border-radius:50%;background:#0a1428;border:2px solid ${color};display:flex;align-items:center;justify-content:center"><span style="display:block;font-size:20px;line-height:1;color:#e8f0ff;transform:rotate(${rot}deg)">↑</span></div>`,
   });
+}
+
+function InfoPopup({ info, wind, name }: { info: MapInfo; wind: WeatherPoint | null; name?: string }) {
+  return (
+    <div style={{ minWidth: 180, fontSize: 13, lineHeight: 1.45 }}>
+      {name && <strong>{name}</strong>}
+      <div>
+        <strong>EU AQI:</strong> {info.eaqi ?? "—"} ({info.categoryLabel})
+      </div>
+      <div>
+        <strong>Veri türü:</strong> {info.kind}
+      </div>
+      <div>
+        <strong>Kaynak:</strong> {info.source}
+      </div>
+      <div>
+        <strong>Rüzgâr:</strong> {wind?.windSpeed ?? "—"} km/sa, {compass(wind?.windDirection ?? null)} yönünden ({wind?.windDirection ?? "—"}°)
+      </div>
+      <div>
+        <strong>Zaman:</strong> {info.time}
+      </div>
+      <div style={{ marginTop: 6, color: "#fbbf24" }}>
+        Sembolik gösterim: gerçek kirlilik yayılım sınırı veya istasyon kapsama alanı değildir.
+      </div>
+    </div>
+  );
 }
 
 export default function MapView({
@@ -29,42 +57,33 @@ export default function MapView({
   wind,
   center,
   color,
-  radiusKm,
+  info,
 }: {
   stations: Station[];
   wind: WeatherPoint | null;
   center: { lat: number; lon: number };
   /** Category colour of the current AQI. */
   color: string;
-  /** Model grid resolution; circle radius = half a grid cell. */
-  radiusKm: number;
+  info: MapInfo;
 }) {
-  const R = (radiusKm * 1000) / 2;
-  const from = wind?.windDirection ?? null;
-  // Downwind wedge: where air from the point is carried (visual aid, not a dispersion model).
-  const wedge: Array<[number, number]> | null =
-    from == null
-      ? null
-      : (() => {
-          const to = (from + 180) % 360;
-          const pts: Array<[number, number]> = [[center.lat, center.lon]];
-          for (let a = -28; a <= 28; a += 7) pts.push(offset(center.lat, center.lon, to + a, R * 1.9));
-          return pts;
-        })();
-
   return (
-    <MapContainer center={[center.lat, center.lon]} zoom={10} scrollWheelZoom={false} className="nefes-map h-80 w-full rounded-xl sm:h-96">
+    <MapContainer center={[center.lat, center.lon]} zoom={11} scrollWheelZoom={false} className="nefes-map h-80 w-full rounded-xl sm:h-96">
+      {/* Standard OSM tiles (unfiltered) keep place names readable. */}
       <TileLayer attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' url="https://tile.openstreetmap.org/{z}/{x}/{y}.png" />
-      {wedge && <Polygon positions={wedge} pathOptions={{ color, weight: 1, opacity: 0.5, fillColor: color, fillOpacity: 0.1, dashArray: "2 6" }} />}
-      <Circle center={[center.lat, center.lon]} radius={R} pathOptions={{ color, weight: 2, dashArray: "8 6", fillColor: color, fillOpacity: 0.18 }} />
+      {/* Symbolic marker: fixed screen size (pixels), deliberately NOT a geographic radius. */}
+      <CircleMarker center={[center.lat, center.lon]} radius={44} pathOptions={{ color, weight: 2, dashArray: "6 5", fillColor: color, fillOpacity: 0.22 }}>
+        <Popup maxWidth={240} autoPanPaddingTopLeft={[16, 90]} autoPanPaddingBottomRight={[16, 16]}>
+          <InfoPopup info={info} wind={wind} />
+        </Popup>
+      </CircleMarker>
       {stations.map((s) => (
-        <Marker key={s.id} position={[s.coordinates.lat, s.coordinates.lon]} icon={centerIcon(color, from)}>
-          <Popup>
-            <strong>{s.name}</strong>
-            <br />
-            {s.kind === "model_grid" ? "Bölgesel model noktası — istasyon ölçümü değildir." : "Ölçüm istasyonu"}
-            <br />
-            Rüzgâr: {from ?? "—"}° yönünden, {wind?.windSpeed ?? "—"} km/sa
+        <Marker key={s.id} position={[s.coordinates.lat, s.coordinates.lon]} icon={centerIcon(color, wind?.windDirection ?? null)}>
+          <Popup maxWidth={240} autoPanPaddingTopLeft={[16, 90]} autoPanPaddingBottomRight={[16, 16]}>
+            <InfoPopup
+              info={info}
+              wind={wind}
+              name={s.kind === "model_grid" ? `${s.name}` : s.name}
+            />
           </Popup>
         </Marker>
       ))}

@@ -3,7 +3,7 @@
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ForecastPoint } from "@/lib/contracts";
 import { useApi } from "../useApi";
-import { ErrorBox, Loading, OriginBadge, ProvenanceList, SampleBanner } from "../Banners";
+import { DataKindBadge, ErrorBox, Loading, ProvenanceList, SampleBanner } from "../Banners";
 import { categoryForIndex, textOn } from "../eaqi";
 import { Alert, Badge, Card, ChartBox, Legend, SectionHeader, chartStyle } from "../ui";
 
@@ -68,7 +68,7 @@ export function Screen5() {
       </Card>
 
       <Card>
-        <SectionHeader title="Saatlik şerit" hint="EU AQI — renk ve kategori adı birlikte" right={<OriginBadge origin="forecast" />} />
+        <SectionHeader title="Saatlik şerit" hint="EU AQI — renk ve kategori adı birlikte" right={<DataKindBadge isSample={isSample} origin="forecast" />} />
         <div className="space-y-4">
           {days.map((day) => (
             <div key={day.label}>
@@ -126,7 +126,7 @@ export function Screen5() {
 
       <Card>
         <SectionHeader title="Veri kaynağı ve belirsizlik" />
-        <ProvenanceList items={d.provenance} />
+        <ProvenanceList items={d.provenance} sample={isSample} />
         <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-fg-soft">
           <li>Tahmin bölgesel bir modele dayanır (yaklaşık kilometre ölçekli); sokak veya mahalle ölçeğini yansıtmaz.</li>
           <li>Belirsizlik ileri saatlere doğru artar; yerel yanma kaynakları ve ani rüzgâr değişimleri modelde eksik kalabilir.</li>

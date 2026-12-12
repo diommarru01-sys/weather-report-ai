@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { useApi } from "@/components/useApi";
+import { formatTime } from "@/components/Banners";
 import { Screen1 } from "@/components/screens/Screen1";
 import { Screen2 } from "@/components/screens/Screen2";
 import { Screen3 } from "@/components/screens/Screen3";
@@ -23,6 +25,9 @@ export default function Home() {
   const [tab, setTab] = useState<TabId>("now");
   const active = TABS.find((t) => t.id === tab)!;
   const sampleMode = process.env.NEXT_PUBLIC_API_MODE !== "live";
+  // Same shared snapshot every screen reads (see useApi cache).
+  const { response } = useApi("/api/air/current");
+  const snapshotTime = response?.data?.provenance[0]?.fetchedAt;
 
   return (
     <div className="mx-auto w-full max-w-6xl flex-1 px-4 pb-12">
@@ -41,13 +46,18 @@ export default function Home() {
         </div>
         <div className="ml-auto flex items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-2 rounded-full bg-ink-800 px-3 py-1.5 ring-1 ring-line">
-            <span className={`h-2 w-2 rounded-full ${sampleMode ? "bg-amber-signal" : "bg-mint nefes-pulse"}`} aria-hidden />
-            {sampleMode ? "Örnek veri modu" : "Canlı veri"}
+            <span className={`h-2 w-2 rounded-full ${sampleMode ? "bg-amber-signal" : "bg-mint"}`} aria-hidden />
+            {sampleMode ? "Örnek (sentetik) veri" : "Canlı model verisi"}
           </span>
+          {snapshotTime && (
+            <span className="rounded-full bg-ink-800 px-3 py-1.5 text-fg-soft ring-1 ring-line">
+              Veri anı: {formatTime(snapshotTime)}
+            </span>
+          )}
         </div>
       </header>
 
-      <nav aria-label="Ekranlar" className="no-print sticky top-0 z-[1000] -mx-4 mb-6 overflow-x-auto bg-ink-950/80 px-4 py-2 backdrop-blur">
+      <nav aria-label="Ekranlar" className="no-print sticky top-0 z-[1100] -mx-4 mb-6 overflow-x-auto bg-ink-950 px-4 py-2 shadow-[0_8px_16px_rgba(4,10,24,.9)]">
         <ul className="flex gap-1 rounded-2xl bg-ink-850/80 p-1 ring-1 ring-line sm:inline-flex">
           {TABS.map((t, i) => (
             <li key={t.id}>

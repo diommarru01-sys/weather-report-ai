@@ -46,10 +46,7 @@ body {
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }
 
-/* Dark-looking OpenStreetMap tiles without a new tile provider */
-.nefes-map .leaflet-tile-pane {
-  filter: invert(1) hue-rotate(190deg) brightness(0.8) contrast(0.95) saturate(0.55);
-}
+/* Map frame: standard OSM tiles stay unfiltered for readable place names */
 .nefes-map.leaflet-container {
   background: #0a1428;
   font-family: inherit;
@@ -71,13 +68,8 @@ body {
   background: #0f1f3d;
   color: #e8f0ff;
 }
-
-@keyframes nefes-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.55); }
-  100% { box-shadow: 0 0 0 16px rgba(34, 211, 238, 0); }
-}
-.nefes-pulse {
-  animation: nefes-pulse 2s infinite;
+.nefes-map.leaflet-container {
+  border: 1px solid #1d3357;
 }
 
 @media print {
