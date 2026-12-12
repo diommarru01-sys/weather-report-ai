@@ -4,7 +4,9 @@ import { useState } from "react";
 import { Screen1 } from "@/components/screens/Screen1";
 import { Screen2 } from "@/components/screens/Screen2";
 import { Screen6 } from "@/components/screens/Screen6";
-import { Placeholder } from "@/components/screens/Placeholder";
+import { Screen3 } from "@/components/screens/Screen3";
+import { Screen4 } from "@/components/screens/Screen4";
+import { Screen5 } from "@/components/screens/Screen5";
 
 const TABS = [
   { id: "now", label: "Bugün", title: "Bugün Karabük'te hava nasıl?" },
@@ -52,8 +54,12 @@ export default function Home() {
           <Screen2 />
         ) : tab === "report" ? (
           <Screen6 />
+        ) : tab === "priorities" ? (
+          <Screen3 />
+        ) : tab === "health" ? (
+          <Screen4 />
         ) : (
-          <Placeholder title={active.title} />
+          <Screen5 />
         )}
       </main>
 

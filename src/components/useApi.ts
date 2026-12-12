@@ -8,13 +8,16 @@
  */
 import { useEffect, useState } from "react";
 import type {
+  AirQualityForecast,
   AirQualitySnapshot,
+  HealthGuidance,
   ApiResponse,
   MunicipalReport,
   PriorityList,
   SourceAnalysis,
 } from "@/lib/contracts";
 import { mockAirCurrent } from "./mockData";
+import { mockForecast, mockHealth } from "./mockForecast";
 import { mockPriorities, mockReport, mockSources } from "./mockAnalysis";
 
 const MODE = process.env.NEXT_PUBLIC_API_MODE === "live" ? "live" : "mock";
@@ -24,6 +27,8 @@ interface Endpoints {
   "/api/air/current": AirQualitySnapshot;
   "/api/analysis/sources": SourceAnalysis;
   "/api/analysis/priorities": PriorityList;
+  "/api/air/forecast": AirQualityForecast;
+  "/api/health-guidance": HealthGuidance;
   /** Served by POST in live mode (body: ReportRequest); GET in mock mode. */
   "/api/report": MunicipalReport;
 }
@@ -33,6 +38,8 @@ const mocks: { [P in Path]: () => ApiResponse<Endpoints[P]> } = {
   "/api/air/current": mockAirCurrent,
   "/api/analysis/sources": mockSources,
   "/api/analysis/priorities": mockPriorities,
+  "/api/air/forecast": mockForecast,
+  "/api/health-guidance": mockHealth,
   "/api/report": mockReport,
 };
 
