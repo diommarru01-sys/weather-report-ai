@@ -48,6 +48,14 @@ export function Screen1() {
   const hasModelGridOnly = stations.every((s) => s.kind === "model_grid");
   const lastWeather = d.weather?.[d.weather.length - 1] ?? null;
   const noWeather = !lastWeather;
+  // Completeness coverage, computed from the data itself (not assumed).
+  const FIELDS = [
+    ["pm2_5", "PM2.5"], ["pm10", "PM10"], ["no2", "NO₂"], ["so2", "SO₂"], ["co", "CO"], ["eaqi", "EU AQI"], ["o3", "O₃"],
+  ] as const;
+  const hours = d.last24h.length;
+  const coverage = FIELDS.map(([k, label]) => ({ label, present: d.last24h.filter((p) => p[k] != null).length }));
+  const o3Missing = coverage.find((c) => c.label === "O₃")!.present === 0;
+  const countedFields = d.quality.expectedPoints && hours ? Math.round(d.quality.expectedPoints / 24) : 0;
   const main = d.provenance[0];
 
   return (
@@ -76,7 +84,7 @@ export function Screen1() {
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <MetricCard label="Rüzgâr" value={lastWeather?.windSpeed ?? "—"} unit={noWeather ? undefined : "km/sa"} sub={noWeather ? "Bu kaynakta rüzgâr verisi yok" : `${compass(lastWeather?.windDirection ?? null)} yönünden`} accent="#22d3ee" />
               <MetricCard label="Sıcaklık" value={lastWeather?.temperature ?? "—"} unit={noWeather ? undefined : "°C"} sub={noWeather ? "Bu kaynakta sıcaklık verisi yok" : undefined} accent="#34d399" />
-              <MetricCard label="Veri tamlığı" value={`%${Math.round(d.quality.completeness * 100)}`} sub={d.quality.missing.length ? `Eksik: ${d.quality.missing.join(", ")}` : "Eksik yok"} accent="#fbbf24" />
+              <MetricCard label="Kısmi veri tamlığı" value={`%${Math.round(d.quality.completeness * 100)}`} sub={`Yalnızca ${countedFields} alan × 24 saat${o3Missing ? " · O₃ yok, hesaba dahil değil" : ""}`} accent="#fbbf24" />
               <MetricCard label="Kaynak türü" value={<span className="text-xl">{main || isSample ? <DataKindBadge isSample={isSample} origin={main?.origin} /> : "—"}</span>} sub={isSample ? "gerçek ölçüm veya model değil" : "bölgesel model, istasyon değil"} accent="#a78bfa" />
             </div>
           </div>
@@ -123,6 +131,22 @@ export function Screen1() {
       </Card>
 
       <Card>
+        <SectionHeader title="Veri tamlığı neyi kapsar?" hint="Yüzde, yalnızca aşağıda sayılan alanların son 24 saatteki doluluğudur" />
+        <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+          {coverage.map((c) => (
+            <div key={c.label} className="rounded-lg bg-ink-800/70 p-2 text-center text-xs ring-1 ring-line">
+              <p className="font-semibold text-fg">{c.label}</p>
+              <p className={c.present === 0 ? "text-amber-signal" : c.present < hours ? "text-amber-signal" : "text-mint"}>
+                {c.present === 0 ? "veri yok" : `${c.present}/${hours} saat`}
+              </p>
+            </div>
+          ))}
+        </div>
+        <ul className="mb-4 list-disc space-y-1 pl-5 text-xs text-fg-mute">
+          <li>Tamlık yüzdesi ({"%"}{Math.round(d.quality.completeness * 100)}) backend&apos;in hesabıdır ve yalnızca {countedFields} alanı kapsar (PM2.5, PM10, NO₂, SO₂, CO, EU AQI).</li>
+          <li>O₃ (ozon), rüzgâr ve sıcaklık bu yüzdeye dahil değildir; bu veriler eksik olsa da yüzde düşmez.</li>
+          <li>Bu nedenle %100 bile “tüm veriler tam” demek değildir.</li>
+        </ul>
         <SectionHeader title="Veri kaynağı" />
         <ProvenanceList items={d.provenance} sample={isSample} />
         {d.quality.warnings.length > 0 && (

@@ -6,10 +6,9 @@
  *   NEXT_PUBLIC_API_MODE=live  and  NEXT_PUBLIC_API_BASE=http://localhost:8000
  * Default is "mock" (clearly labelled synthetic sample data).
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import type {
   AirQualityForecast,
-  HealthGuidance,
   ApiResponse,
   MunicipalReport,
   PriorityList,
@@ -19,7 +18,7 @@ import { mockAirCurrent } from "./mockData";
 import { API_MODE, ApiFailure, apiGet } from "./api/client";
 import { InvalidShape, normalizeCurrentAir } from "./api/normalize";
 import type { CurrentAir } from "./api/types";
-import { mockForecast, mockHealth } from "./mockForecast";
+import { mockForecast } from "./mockForecast";
 import { mockPriorities, mockReport, mockSources } from "./mockAnalysis";
 
 /** Endpoints the backend really serves today. Everything else stays labelled sample data. */
@@ -31,7 +30,6 @@ interface Endpoints {
   "/api/analysis/sources": SourceAnalysis;
   "/api/analysis/priorities": PriorityList;
   "/api/air/forecast": AirQualityForecast;
-  "/api/health-guidance": HealthGuidance;
   /** Served by POST in live mode (body: ReportRequest); GET in mock mode. */
   "/api/report": MunicipalReport;
 }
@@ -42,7 +40,6 @@ const mocks: { [P in Path]: () => ApiResponse<Endpoints[P]> } = {
   "/api/analysis/sources": mockSources,
   "/api/analysis/priorities": mockPriorities,
   "/api/air/forecast": mockForecast,
-  "/api/health-guidance": mockHealth,
   "/api/report": mockReport,
 };
 
@@ -57,61 +54,81 @@ export interface ApiState<T> {
 }
 
 /**
- * One shared snapshot per session: every screen reads the same response for a
- * given endpoint, so numbers and timestamps cannot differ between tabs.
- * Failures are not cached, so "retry" really retries.
+ * One shared store per endpoint (useSyncExternalStore): every screen and the
+ * header read the same response, so values, timestamps, errors and retries are
+ * identical everywhere. A retry from any screen updates all of them.
+ * Failures are never replaced by sample data in live mode.
  */
-type Result<T> = { response: ApiResponse<T> | null; error: string | null };
-const cache = new Map<string, Promise<Result<unknown>>>();
+interface Snap<T> {
+  response: ApiResponse<T> | null;
+  loading: boolean;
+  error: string | null;
+}
+interface Entry {
+  snap: Snap<unknown>;
+  listeners: Set<() => void>;
+  started: boolean;
+  run: number;
+}
+const LOADING: Snap<never> = { response: null, loading: true, error: null };
+const entries = new Map<string, Entry>();
 
-async function fetchLive<P extends Path>(path: P): Promise<Result<Endpoints[P]>> {
+function entry(path: string): Entry {
+  let e = entries.get(path);
+  if (!e) {
+    e = { snap: LOADING, listeners: new Set(), started: false, run: 0 };
+    entries.set(path, e);
+  }
+  return e;
+}
+
+async function fetchLive<P extends Path>(path: P): Promise<Snap<Endpoints[P]>> {
   try {
     const res = await apiGet<Endpoints[P]>(path);
     if (path === "/api/air/current") {
       const data = normalizeCurrentAir(res.data as CurrentAir) as Endpoints[P];
-      return { response: { ...res, data }, error: null };
+      return { response: { ...res, data }, loading: false, error: null };
     }
-    return { response: res, error: null };
+    return { response: res, loading: false, error: null };
   } catch (e) {
-    if (e instanceof ApiFailure || e instanceof InvalidShape) return { response: null, error: e.message };
-    return { response: null, error: "Beklenmeyen bir hata oluştu." };
+    if (e instanceof ApiFailure || e instanceof InvalidShape) return { response: null, loading: false, error: e.message };
+    return { response: null, loading: false, error: "Beklenmeyen bir hata oluştu." };
   }
 }
 
-function load<P extends Path>(path: P, force: boolean): Promise<Result<Endpoints[P]>> {
-  if (force) cache.delete(path);
-  const hit = cache.get(path);
-  if (hit) return hit as Promise<Result<Endpoints[P]>>;
-  const p: Promise<Result<Endpoints[P]>> = isLive(path)
+function start<P extends Path>(path: P) {
+  const e = entry(path);
+  const run = ++e.run;
+  e.started = true;
+  e.snap = LOADING;
+  e.listeners.forEach((l) => l());
+  const job: Promise<Snap<Endpoints[P]>> = isLive(path)
     ? fetchLive(path)
-    : Promise.resolve({ response: mocks[path](), error: null });
-  p.then((r) => {
-    if (r.error) cache.delete(path);
+    : Promise.resolve({ response: mocks[path](), loading: false, error: null });
+  job.then((snap) => {
+    if (run !== e.run) return; // a newer request superseded this one
+    e.snap = snap;
+    e.listeners.forEach((l) => l());
   });
-  cache.set(path, p);
-  return p;
 }
 
 export function useApi<P extends Path>(path: P): ApiState<Endpoints[P]> {
-  const [tick, setTick] = useState(0);
-  const [state, setState] = useState<ApiState<Endpoints[P]>>({
-    response: null,
-    loading: true,
-    error: null,
-    isSample: !isLive(path),
-    retry: () => {},
-  });
+  const e = entry(path);
+  const subscribe = useCallback(
+    (l: () => void) => {
+      e.listeners.add(l);
+      return () => {
+        e.listeners.delete(l);
+      };
+    },
+    [e],
+  );
+  const snap = useSyncExternalStore(subscribe, () => e.snap, () => LOADING) as Snap<Endpoints[P]>;
 
   useEffect(() => {
-    let cancelled = false;
-    load(path, tick > 0).then(({ response, error }) => {
-      if (cancelled) return;
-      setState({ response, loading: false, error, isSample: !isLive(path), retry: () => { setState((s) => ({ ...s, loading: true, error: null })); setTick((t) => t + 1); } });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [path, tick]);
+    if (!e.started) start(path);
+  }, [e, path]);
 
-  return state;
+  const retry = useCallback(() => start(path), [path]);
+  return { ...snap, isSample: !isLive(path), retry };
 }

@@ -5,9 +5,7 @@
 import type {
   AirQualityForecast,
   ApiResponse,
-  EaqiCategoryId,
   ForecastPoint,
-  HealthGuidance,
   Units,
 } from "@/lib/contracts";
 import { CONTRACT_VERSION } from "@/lib/contracts";
@@ -61,60 +59,6 @@ export function mockForecast(): ApiResponse<AirQualityForecast> {
       quality: { completeness: 1, expectedPoints: 48, presentPoints: 48, missing: ["o3"], invalidValuesDropped: 0, warnings: ["Örnek veri: gerçek tahmin değildir."] },
       provenance: [
         { origin: "fallback", source: "Frontend sentetik örnek", fetchedAt: "2026-01-15T08:05:00+03:00", note: "Uydurma tahmin; gerçek model çıktısı değildir." },
-      ],
-    },
-  };
-}
-
-const ids: EaqiCategoryId[] = ["good", "fair", "moderate", "poor", "very_poor", "extremely_poor"];
-const advice = (a: string[]) => Object.fromEntries(ids.map((id, i) => [id, a[i]])) as Record<EaqiCategoryId, string>;
-
-export function mockHealth(): ApiResponse<HealthGuidance> {
-  return {
-    ok: true,
-    usedFallback: true,
-    error: null,
-    data: {
-      contractVersion: CONTRACT_VERSION,
-      disclaimerTr:
-        "Bu bilgiler genel bilgilendirmedir ve tıbbi tavsiye değildir. Sağlık durumunuz için doktorunuza danışın. (Örnek metin: resmî rehberlerle karşılaştırılarak doğrulanmalıdır.)",
-      references: [
-        { title: "Avrupa Çevre Ajansı — European Air Quality Index", url: "https://airindex.eea.europa.eu/AQI/index.html" },
-        { title: "WHO — Global Air Quality Guidelines (2021)", url: "https://www.who.int/publications/i/item/9789240034228" },
-      ],
-      items: [
-        { group: "children", labelTr: "Çocuklar", adviceByCategory: advice([
-          "Normal açık hava etkinlikleri uygundur.",
-          "Normal etkinlikler uygundur; belirgin belirti varsa ara verin.",
-          "Uzun ve yorucu açık hava etkinliklerini azaltmayı düşünün.",
-          "Yorucu dış mekân etkinliklerini kısaltın veya iç mekâna alın.",
-          "Dış mekân etkinliklerini mümkün olduğunca iç mekâna taşıyın.",
-          "Dış mekânda kalmaktan kaçının.",
-        ]) },
-        { group: "elderly", labelTr: "Yaşlılar", adviceByCategory: advice([
-          "Normal etkinlikler uygundur.",
-          "Normal etkinlikler uygundur; belirti olursa dinlenin.",
-          "Uzun süreli yorucu etkinlikleri azaltmayı düşünün.",
-          "Dış mekânda yorucu etkinliklerden kaçının.",
-          "Mümkünse iç mekânda kalın.",
-          "Dış mekâna çıkmaktan kaçının.",
-        ]) },
-        { group: "asthma", labelTr: "Astım hastaları", adviceByCategory: advice([
-          "Doktorunuzun önerdiği şekilde ilaçlarınızı kullanmaya devam edin.",
-          "Belirtileri izleyin; ilaçlarınız yanınızda olsun.",
-          "Belirtiler artabilir; yorucu açık hava etkinliklerini azaltın ve ilaçlarınızı yanınızda bulundurun.",
-          "Dış mekân etkinliklerini azaltın; belirtiler artarsa doktorunuza danışın.",
-          "İç mekânda kalın; belirtiler artarsa doktorunuza başvurun.",
-          "Dış mekândan kaçının; belirtiler ağırlaşırsa sağlık kuruluşuna başvurun.",
-        ]) },
-        { group: "heart_disease", labelTr: "Kalp hastaları", adviceByCategory: advice([
-          "Normal etkinlikler uygundur.",
-          "Normal etkinlikler uygundur; olağandışı belirti olursa dinlenin.",
-          "Yorucu etkinlikleri azaltmayı düşünün; göğüs ağrısı veya çarpıntıda ara verin.",
-          "Yorucu dış mekân etkinliklerinden kaçının; belirti olursa doktorunuza danışın.",
-          "İç mekânda kalın ve yorucu etkinliklerden kaçının.",
-          "Dış mekândan kaçının; belirti olursa acilen sağlık kuruluşuna başvurun.",
-        ]) },
       ],
     },
   };
