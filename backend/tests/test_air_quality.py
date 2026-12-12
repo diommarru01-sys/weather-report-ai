@@ -533,6 +533,130 @@ def test_history_endpoint_timeout_returns_504():
     assert response.json()["error"]["code"] == "UPSTREAM_UNAVAILABLE"
 
 
+# ── Tahmin endpoint testleri ───────────────────────────────────────
+
+FORECAST_HOURS = 48
+
+
+def _forecast_payload() -> dict[str, Any]:
+    start = datetime.fromisoformat(CURRENT_TIME)
+    times = [
+        (start + timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M")
+        for i in range(FORECAST_HOURS)
+    ]
+    n = len(times)
+    return {
+        "latitude": 41.2,
+        "longitude": 32.600002,
+        "elevation": 302.0,
+        "utc_offset_seconds": 10800,
+        "timezone": "Europe/Istanbul",
+        "hourly_units": {
+            "time": "iso8601",
+            "pm2_5": "μg/m³",
+            "pm10": "μg/m³",
+            "nitrogen_dioxide": "μg/m³",
+            "sulphur_dioxide": "μg/m³",
+            "carbon_monoxide": "μg/m³",
+            "ozone": "μg/m³",
+            "european_aqi": "EAQI",
+        },
+        "hourly": {
+            "time": times,
+            "pm2_5": [18.0 + (i % 9) for i in range(n)],
+            "pm10": [28.0 + (i % 11) for i in range(n)],
+            "nitrogen_dioxide": [5.0 + (i % 4) for i in range(n)],
+            "sulphur_dioxide": [2.0 + (i % 3) for i in range(n)],
+            "carbon_monoxide": [260.0 + i for i in range(n)],
+            "ozone": [30.0 + (i % 7) for i in range(n)],
+            "european_aqi": [38 + (i % 18) for i in range(n)],
+        },
+    }
+
+
+def test_forecast_endpoint_success_and_contract():
+    _override_dependency(
+        lambda request: httpx.Response(200, json=_forecast_payload())
+    )
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/air/forecast")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+
+    # ApiResponse zarfı
+    assert body["ok"] is True
+    assert body["usedFallback"] is False
+    assert body["error"] is None
+
+    data = body["data"]
+    # AirQualityForecast alan adları (sözleşme anahtarları)
+    assert set(data.keys()) == {
+        "contractVersion", "location", "aqiStandard", "units",
+        "hourly", "plainSummaryTr", "quality", "provenance",
+    }
+    assert data["contractVersion"] == "0.1.0"
+    assert data["aqiStandard"] == "EU_AQI"
+    assert data["location"]["name"] == "Karabük"
+    assert data["units"]["pm2_5"] == "μg/m³"
+
+    # 48 saatlik seri, mevcut saatten başlar, kronolojik, offset'li
+    hourly = data["hourly"]
+    assert len(hourly) == FORECAST_HOURS
+    assert hourly[0]["time"] == CURRENT_TIME + "+03:00"
+    times = [point["time"] for point in hourly]
+    assert times == sorted(times)
+
+    # ForecastPoint = AirPoint + category + weather
+    assert set(hourly[0].keys()) == {
+        "time", "pm2_5", "pm10", "no2", "so2", "co", "o3", "eaqi",
+        "category", "weather",
+    }
+    assert hourly[0]["category"] is None  # sınıflandırma henüz üretilmiyor
+    assert hourly[0]["weather"] is None  # saatlik meteoroloji henüz yok
+    assert hourly[0]["pm2_5"] == 18.0
+    assert hourly[0]["o3"] == 30.0
+
+    # Özet yalnızca veriden gelen sayıları içerir
+    assert "EAQI" in data["plainSummaryTr"]
+
+    # Tahmin kaynağı model olarak işaretlenir
+    assert data["provenance"][0]["origin"] == "model"
+    assert data["quality"]["expectedPoints"] == FORECAST_HOURS * 7
+
+
+def test_forecast_endpoint_timeout_returns_504():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("bağlantı zaman aşımı")
+
+    _override_dependency(handler)
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/air/forecast")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 504
+    body = response.json()
+    assert body["ok"] is False
+    assert body["error"]["code"] == "UPSTREAM_UNAVAILABLE"
+
+
+def test_forecast_endpoint_http_error_returns_502():
+    _override_dependency(lambda request: httpx.Response(500, text="boom"))
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/air/forecast")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "UPSTREAM_UNAVAILABLE"
+
+
 # ── Canlı API testi (yalnızca LIVE_API_TESTS=1 ile) ────────────────
 
 @pytest.mark.skipif(

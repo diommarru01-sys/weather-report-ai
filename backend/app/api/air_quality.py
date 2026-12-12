@@ -14,7 +14,13 @@ from fastapi.responses import JSONResponse
 
 from app.api.weather import get_weather_service
 from app.core.config import settings
-from app.models.air_quality import AirQualityResponse, ApiError
+from app.models.air_quality import (
+    AirHistoryData,
+    AirQualityForecastData,
+    AirQualityResponse,
+    ApiError,
+    ForecastPoint,
+)
 from app.models.weather import CurrentWeatherPoint
 from app.services.open_meteo import (
     OpenMeteoAirQualityService,
@@ -49,6 +55,35 @@ def _error_response(status_code: int, code: str, message_tr: str) -> JSONRespons
         used_fallback=False,
     )
     return JSONResponse(status_code=status_code, content=envelope.model_dump(by_alias=True))
+
+
+def _plain_summary_tr(points: list[ForecastPoint]) -> str:
+    """Sözleşme kuralı: yalnızca veriden gelen sayıları içeren özet."""
+    eaqi_values = [point.eaqi for point in points if point.eaqi is not None]
+    if not eaqi_values:
+        return "Tahmin verisi şu anda yetersiz; EAQI değerleri alınamadı."
+    return (
+        f"Önümüzdeki {len(points)} saatte Avrupa Hava Kalitesi Endeksi (EAQI) "
+        f"en düşük {min(eaqi_values):g}, en yüksek {max(eaqi_values):g} olarak "
+        "öngörülüyor. Değerler bölgesel model tahminidir; istasyon ölçümü "
+        "değildir."
+    )
+
+
+def _build_forecast_data(forecast: AirHistoryData) -> AirQualityForecastData:
+    """Servis çıktısını sözleşmedeki AirQualityForecast yapısına çevirir.
+
+    ``category`` ve saatlik ``weather`` henüz üretilmediğinden null'dur.
+    """
+    points = [ForecastPoint(**point.model_dump()) for point in forecast.hourly]
+    return AirQualityForecastData(
+        location=forecast.location,
+        units=forecast.units,
+        hourly=points,
+        plain_summary_tr=_plain_summary_tr(points),
+        quality=forecast.quality,
+        provenance=forecast.provenance,
+    )
 
 
 @router.get("/api/air/current", response_model=AirQualityResponse)
@@ -149,3 +184,45 @@ async def read_air_history(
         )
 
     return AirQualityResponse(ok=True, data=data, used_fallback=False)
+
+
+@router.get("/api/air/forecast", response_model=AirQualityResponse)
+async def read_air_forecast(
+    service: OpenMeteoAirQualityService = Depends(get_air_quality_service),
+) -> AirQualityResponse:
+    """Karabük için sonraki 48 saatlik hava kalitesi tahmini (Ekran 5).
+
+    Saatlik seri mevcut saatten başlar; değerler Open-Meteo / CAMS model
+    tahminidir, istasyon ölçümü değildir.
+    """
+    try:
+        forecast = await service.get_forecast()
+    except OpenMeteoTimeoutError:
+        return _error_response(
+            504, "UPSTREAM_UNAVAILABLE",
+            "Hava kalitesi servisi zamanında yanıt vermedi. Lütfen tekrar deneyin.",
+        )
+    except OpenMeteoConnectionError:
+        return _error_response(
+            502, "UPSTREAM_UNAVAILABLE",
+            "Hava kalitesi servisine şu anda ulaşılamıyor.",
+        )
+    except OpenMeteoHTTPError:
+        return _error_response(
+            502, "UPSTREAM_UNAVAILABLE",
+            "Hava kalitesi servisi bir hata döndürdü.",
+        )
+    except OpenMeteoDataError:
+        return _error_response(
+            502, "INVALID_DATA",
+            "Hava kalitesi servisinden gelen veri beklenmeyen bir formatta.",
+        )
+    except OpenMeteoError:
+        return _error_response(
+            502, "UPSTREAM_UNAVAILABLE",
+            "Hava kalitesi verisi şu anda alınamıyor.",
+        )
+
+    return AirQualityResponse(
+        ok=True, data=_build_forecast_data(forecast), used_fallback=False
+    )

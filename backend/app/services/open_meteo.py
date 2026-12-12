@@ -42,6 +42,9 @@ _FIELD_MAP: Mapping[str, str] = {
 _SERIES_FIELDS = ("pm2_5", "pm10", "no2", "so2", "co", "o3", "eaqi")
 _MISSING_CANDIDATES = ("pm2_5", "pm10", "no2", "so2", "co", "o3")
 
+# Tahmin ufku (saat)
+FORECAST_HOURS = 48
+
 _DEFAULT_UNITS: Mapping[str, str] = {
     "pm2_5": "μg/m³",
     "pm10": "μg/m³",
@@ -264,6 +267,58 @@ class OpenMeteoAirQualityService:
                 "Open-Meteo yanıtında beklenmeyen alan yapısı"
             ) from exc
 
+    async def get_forecast(self) -> AirHistoryData:
+        """Mevcut saatten başlayarak sonraki 48 saatlik tahmin serisi.
+
+        Open-Meteo'nun ``forecast_hours`` parametresi kullanılır; geçmiş
+        saatler tahmin olarak gösterilmez. Dönüş türü, bu görevdeki
+        "yeni model oluşturma" kısıtı nedeniyle mevcut AirHistoryData
+        yapısıdır (alanları aynıdır); tahmin aralığı startDate/endDate
+        alanlarında taşınır.
+        """
+        params: dict[str, Any] = {
+            "latitude": settings.karabuk_lat,
+            "longitude": settings.karabuk_lon,
+            "hourly": ",".join(_FIELD_MAP),
+            "timezone": settings.timezone,
+            "forecast_hours": FORECAST_HOURS,
+        }
+        raw = await self._fetch_raw(params)
+
+        try:
+            hourly_raw = raw.get("hourly")
+            if not isinstance(hourly_raw, dict):
+                raise OpenMeteoDataError("Yanıtta 'hourly' bölümü eksik")
+            points, invalid_dropped = self._hourly_series(
+                hourly_raw, offset_seconds=utc_offset_seconds(raw)
+            )
+            points = points[:FORECAST_HOURS]
+            if not points:
+                raise OpenMeteoDataError("Tahmin verisi döndürülmedi")
+            return AirHistoryData(
+                start_date=points[0].time[:10],
+                end_date=points[-1].time[:10],
+                location=self._build_location(raw),
+                units=self._build_units(raw),
+                hourly=points,
+                quality=self._build_quality(
+                    points, invalid_dropped, window_hours=FORECAST_HOURS
+                ),
+                provenance=[
+                    self._build_provenance(
+                        raw,
+                        note="Sonraki 48 saat için bölgesel model tahmini "
+                        "(~11 km grid); istasyon ölçümü değildir.",
+                    )
+                ],
+            )
+        except OpenMeteoDataError:
+            raise
+        except (KeyError, TypeError, ValueError, ValidationError) as exc:
+            raise OpenMeteoDataError(
+                "Open-Meteo yanıtında beklenmeyen alan yapısı"
+            ) from exc
+
     @staticmethod
     def _parse_iso_date(value: str, name: str) -> date:
         """YYYY-MM-DD biçimini doğrular; hatalıysa açık hata verir."""
@@ -416,15 +471,19 @@ class OpenMeteoAirQualityService:
             o3=raw_units.get("ozone", "μg/m³"),
         )
 
-    def _build_provenance(self, raw: Mapping[str, Any]) -> Provenance:
+    def _build_provenance(
+        self, raw: Mapping[str, Any], note: Optional[str] = None
+    ) -> Provenance:
         # Europe/Istanbul (UTC+3, yaz saati yok)
         offset = timedelta(seconds=utc_offset_seconds(raw))
         fetched_at = datetime.now(timezone(offset)).isoformat(timespec="seconds")
+        if note is None:
+            note = "Bölgesel atmosfer modeli analizi (~11 km grid); istasyon ölçümü değildir."
         return Provenance(
             origin="model",
             source="Open-Meteo Air Quality API (CAMS Europe)",
             source_url=self._base_url,
             fetched_at=fetched_at,
             spatial_resolution_km=11.0,
-            note="Bölgesel atmosfer modeli analizi (~11 km grid); istasyon ölçümü değildir.",
+            note=note,
         )

@@ -110,12 +110,47 @@ class AirHistoryData(BaseModel):
     provenance: List[Provenance]
 
 
+class ForecastPoint(AirPoint):
+    """Sözleşmedeki ForecastPoint: AirPoint + kategori + hava durumu.
+
+    ``category`` bu aşamada null'dur (sınıflandırma eşikleri üretilmedi);
+    ``weather`` saatlik tahmin meteorolojisi henüz entegre olmadığından
+    null'dur.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    category: Optional[str] = None
+    weather: Optional[CurrentWeatherPoint] = None
+
+
+class AirQualityForecastData(BaseModel):
+    """Ekran 5 — GET /api/air/forecast (sözleşmedeki AirQualityForecast)."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    contract_version: str = Field(
+        default=CONTRACT_VERSION, serialization_alias="contractVersion"
+    )
+    location: LocationData
+    aqi_standard: Literal["EU_AQI"] = Field(
+        default="EU_AQI", serialization_alias="aqiStandard"
+    )
+    units: Units
+    hourly: List[ForecastPoint]
+    plain_summary_tr: str = Field(serialization_alias="plainSummaryTr")
+    quality: DataQuality
+    provenance: List[Provenance]
+
+
 class AirQualityResponse(BaseModel):
     """Sözleşmedeki ApiResponse zarfı: data yalnızca error null iken doludur."""
 
     model_config = ConfigDict(populate_by_name=True)
 
     ok: bool
-    data: Optional[Union[AirCurrentData, AirHistoryData]] = None
+    data: Optional[
+        Union[AirCurrentData, AirHistoryData, AirQualityForecastData]
+    ] = None
     error: Optional[ApiError] = None
     used_fallback: bool = Field(default=False, serialization_alias="usedFallback")
