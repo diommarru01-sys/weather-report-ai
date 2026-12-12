@@ -1,5 +1,5 @@
 {
-  "_note": "SYNTHETIC EXAMPLE for UI development only. Values are invented, not measurements. origin=fallback.",
+  "_note": "SYNTHETIC EXAMPLE for UI development only. Values are invented, not measurements or model output. Must never be shown as real data; the UI must display it as fallback/sample.",
   "ok": true,
   "usedFallback": true,
   "error": null,
@@ -12,14 +12,14 @@
       "temperature": "°C", "windSpeed": "km/h", "windDirection": "°", "humidity": "%",
       "pressure": "hPa", "boundaryLayerHeight": "m", "precipitation": "mm"
     },
-    "current": { "time": "2026-01-15T08:00", "pm2_5": 22.0, "pm10": 35.0, "no2": 28.0, "so2": 6.0, "co": 310.0, "o3": null, "eaqi": 45 },
+    "current": { "time": "2026-01-15T08:00:00+03:00", "pm2_5": 22.0, "pm10": 35.0, "no2": 28.0, "so2": 6.0, "co": 310.0, "o3": null, "eaqi": 45 },
     "currentCategory": "moderate",
     "last24h": [
-      { "time": "2026-01-15T07:00", "pm2_5": 20.0, "pm10": 33.0, "no2": 25.0, "so2": 5.0, "co": 290.0, "o3": null, "eaqi": 42 },
-      { "time": "2026-01-15T08:00", "pm2_5": 22.0, "pm10": 35.0, "no2": 28.0, "so2": 6.0, "co": 310.0, "o3": null, "eaqi": 45 }
+      { "time": "2026-01-15T07:00:00+03:00", "pm2_5": 20.0, "pm10": 33.0, "no2": 25.0, "so2": 5.0, "co": 290.0, "o3": null, "eaqi": 42 },
+      { "time": "2026-01-15T08:00:00+03:00", "pm2_5": 22.0, "pm10": 35.0, "no2": 28.0, "so2": 6.0, "co": 310.0, "o3": null, "eaqi": 45 }
     ],
     "weather": [
-      { "time": "2026-01-15T08:00", "temperature": 1.5, "windSpeed": 6.0, "windDirection": 250, "humidity": 82, "pressure": 1018, "boundaryLayerHeight": 180, "precipitation": 0 }
+      { "time": "2026-01-15T08:00:00+03:00", "temperature": 1.5, "windSpeed": 6.0, "windDirection": 250, "humidity": 82, "pressure": 1018, "boundaryLayerHeight": 180, "precipitation": 0 }
     ],
     "stations": [
       {
