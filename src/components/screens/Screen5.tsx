@@ -1,117 +1,140 @@
 "use client";
 
-import { CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ForecastPoint } from "@/lib/contracts";
 import { useApi } from "../useApi";
-import { OriginBadge, ProvenanceList, SampleBanner } from "../Banners";
+import { ErrorBox, Loading, OriginBadge, ProvenanceList, SampleBanner } from "../Banners";
 import { categoryForIndex, textOn } from "../eaqi";
+import { Alert, Badge, Card, ChartBox, Legend, SectionHeader, chartStyle } from "../ui";
 
-const fmt = (iso: string, o: Intl.DateTimeFormatOptions) =>
-  new Date(iso).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", ...o });
+const fmt = (iso: string, o: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", ...o });
 const hh = (iso: string) => fmt(iso, { hour: "2-digit", minute: "2-digit" });
 const dayHour = (iso: string) => fmt(iso, { weekday: "short", hour: "2-digit", minute: "2-digit" });
+const dayName = (iso: string) => fmt(iso, { weekday: "long", day: "numeric", month: "long" });
 
 export function Screen5() {
   const { response, loading, error, isSample } = useApi("/api/air/forecast");
-  if (loading) return <p className="p-6 text-slate-500">Yükleniyor…</p>;
+  if (loading) return <Loading />;
   const d = response?.data;
-  if (!d)
-    return (
-      <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-900">
-        {error ?? "Tahmin alınamadı."}
-      </p>
-    );
+  if (!d) return <ErrorBox>{error ?? "Tahmin alınamadı."}</ErrorBox>;
 
   const valid = d.hourly.filter((p): p is ForecastPoint & { eaqi: number } => p.eaqi != null);
   const best = valid.length ? valid.reduce((a, b) => (b.eaqi < a.eaqi ? b : a)) : null;
   const worst = valid.length ? valid.reduce((a, b) => (b.eaqi > a.eaqi ? b : a)) : null;
   const data = d.hourly.map((p) => ({ saat: dayHour(p.time), "EU AQI": p.eaqi, "PM2.5": p.pm2_5, PM10: p.pm10 }));
 
+  // Group hours by calendar day for the strip.
+  const days: Array<{ label: string; points: ForecastPoint[] }> = [];
+  for (const p of d.hourly) {
+    const label = dayName(p.time);
+    const last = days[days.length - 1];
+    if (last && last.label === label) last.points.push(p);
+    else days.push({ label, points: [p] });
+  }
+
   return (
     <div className="space-y-5">
       {isSample && <SampleBanner />}
-      <p className="flex flex-wrap items-center gap-2 rounded-lg bg-indigo-50 p-3 text-sm text-indigo-950">
-        <OriginBadge origin="forecast" /> Bu bir model tahminidir, ölçüm değildir; gerçekleşen değerler farklı olabilir.
-      </p>
+      <Alert tone="violet" role="status" title="Tahmin, ölçüm değildir.">
+        Bu ekran bir model tahminini gösterir; gerçekleşen değerler farklı olabilir.
+      </Alert>
 
-      <section className="rounded-xl bg-white p-4 shadow-sm">
-        <h2 className="mb-1 font-semibold">Sade yorum</h2>
-        <p className="text-sm text-slate-800">{d.plainSummaryTr}</p>
-      </section>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {([["En iyi beklenen saat", best, "#34d399"], ["En kötü beklenen saat", worst, "#fb923c"]] as const).map(([t, p, accent]) => {
+          const c = p ? categoryForIndex(p.eaqi) : null;
+          return (
+            <Card key={t} glow className="relative overflow-hidden">
+              <span className="absolute inset-y-0 left-0 w-1.5" style={{ background: accent }} aria-hidden />
+              <p className="text-xs font-semibold uppercase tracking-widest" style={{ color: accent }}>{t}</p>
+              {p ? (
+                <>
+                  <p className="mt-1 text-3xl font-black">{dayHour(p.time)}</p>
+                  <p className="mt-1 flex items-center gap-2 text-sm text-fg-soft">
+                    EU AQI <strong className="text-fg">{p.eaqi}</strong>
+                    {c && <span className="rounded-full px-2.5 py-0.5 text-xs font-bold" style={{ background: c.color, color: textOn(c.color) }}>{c.labelTr}</span>}
+                  </p>
+                </>
+              ) : (
+                <p className="mt-1 text-fg-mute">Veri yok</p>
+              )}
+            </Card>
+          );
+        })}
+      </div>
 
-      {best && worst && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          {([["En iyi beklenen saat", best], ["En kötü beklenen saat", worst]] as const).map(([t, p]) => {
-            const c = categoryForIndex(p.eaqi);
-            return (
-              <div key={t} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-                <p className="text-sm text-slate-600">{t}</p>
-                <p className="text-lg font-bold">{dayHour(p.time)}</p>
-                <p className="text-sm">
-                  EU AQI {p.eaqi}{" "}
-                  {c && (
-                    <span className="rounded-full px-2 py-0.5 text-xs font-semibold" style={{ background: c.color, color: textOn(c.color) }}>
-                      {c.labelTr}
-                    </span>
-                  )}
-                </p>
+      <Card>
+        <SectionHeader title="Sade yorum" right={<Badge tone="neutral">yorum</Badge>} />
+        <p className="text-sm leading-relaxed text-fg-soft">{d.plainSummaryTr}</p>
+      </Card>
+
+      <Card>
+        <SectionHeader title="Saatlik şerit" hint="EU AQI — renk ve kategori adı birlikte" right={<OriginBadge origin="forecast" />} />
+        <div className="space-y-4">
+          {days.map((day) => (
+            <div key={day.label}>
+              <p className="mb-1.5 text-xs font-semibold capitalize text-fg-mute">{day.label}</p>
+              <div className="overflow-x-auto pb-1">
+                <ol className="flex min-w-max gap-1">
+                  {day.points.map((p) => {
+                    const c = categoryForIndex(p.eaqi);
+                    const isBest = best?.time === p.time;
+                    const isWorst = worst?.time === p.time;
+                    return (
+                      <li key={p.time} className="w-11 text-center" title={`${dayHour(p.time)} — ${c?.labelTr ?? "veri yok"}`}>
+                        <div className={`rounded-lg py-2 text-sm font-bold ${isBest || isWorst ? "ring-2 ring-white" : ""}`} style={{ background: c?.color ?? "#243d69", color: c ? textOn(c.color) : "#b6c5e0" }}>
+                          {p.eaqi ?? "—"}
+                        </div>
+                        <div className="mt-1 text-[10px] leading-tight text-fg-soft">{c?.labelTr ?? "Veri yok"}</div>
+                        <div className="text-[10px] text-fg-mute">{hh(p.time)}</div>
+                        {(isBest || isWorst) && <div className="text-[9px] font-bold text-fg">{isBest ? "en iyi" : "en kötü"}</div>}
+                      </li>
+                    );
+                  })}
+                </ol>
               </div>
-            );
-          })}
+            </div>
+          ))}
         </div>
-      )}
+      </Card>
 
-      <section className="rounded-xl bg-white p-4 shadow-sm">
-        <h2 className="mb-2 font-semibold">Saatlik şerit (EU AQI)</h2>
-        <div className="overflow-x-auto">
-          <ol className="flex min-w-max gap-1">
-            {d.hourly.map((p) => {
-              const c = categoryForIndex(p.eaqi);
-              return (
-                <li key={p.time} className="w-12 text-center" title={`${dayHour(p.time)} — ${c?.labelTr ?? "veri yok"}`}>
-                  <div
-                    className="rounded-md py-2 text-sm font-bold"
-                    style={{ background: c?.color ?? "#e2e8f0", color: c ? textOn(c.color) : "#475569" }}
-                  >
-                    {p.eaqi ?? "—"}
-                  </div>
-                  <div className="mt-0.5 text-[10px] leading-tight text-slate-600">{c?.labelTr ?? "Veri yok"}</div>
-                  <div className="text-[10px] text-slate-400">{hh(p.time)}</div>
-                </li>
-              );
-            })}
-          </ol>
-        </div>
-      </section>
-
-      <section className="rounded-xl bg-white p-4 shadow-sm">
-        <h2 className="mb-2 font-semibold">Tahmin grafiği</h2>
-        <div className="h-72 w-full" role="img" aria-label="48 saatlik PM2.5, PM10 ve EU AQI tahmini">
+      <Card>
+        <SectionHeader title="Tahmin grafiği" hint="48 saat" />
+        <ChartBox label="48 saatlik PM2.5, PM10 ve EU AQI tahmini" h="h-80">
           <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={data} margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-              <XAxis dataKey="saat" interval={5} tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 12 }} width={40} />
-              <Tooltip />
-              <ReferenceLine y={40} stroke="#94a3b8" strokeDasharray="4 4" label={{ value: "AQI 40", fontSize: 10, fill: "#64748b" }} />
-              <Line dataKey="EU AQI" stroke="#0f172a" strokeWidth={2} dot={false} isAnimationActive={false} connectNulls={false} />
-              <Line dataKey="PM2.5" stroke="#dc2626" strokeWidth={2} strokeDasharray="6 3" dot={false} isAnimationActive={false} connectNulls={false} />
-              <Line dataKey="PM10" stroke="#2563eb" strokeWidth={2} strokeDasharray="2 3" dot={false} isAnimationActive={false} connectNulls={false} />
-            </LineChart>
+            <ComposedChart data={data} margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
+              <defs>
+                <linearGradient id="aqiFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#22d3ee" stopOpacity={0.35} />
+                  <stop offset="100%" stopColor="#22d3ee" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke={chartStyle.grid} />
+              <XAxis dataKey="saat" interval={11} tick={chartStyle.tick} minTickGap={24} stroke={chartStyle.grid} />
+              <YAxis tick={chartStyle.tick} stroke={chartStyle.grid} width={40} />
+              <Tooltip {...chartStyle.tooltip} />
+              <ReferenceLine y={40} stroke="#fbbf24" strokeDasharray="4 4" label={{ value: "Orta eşiği (40)", fontSize: 10, fill: "#fbbf24", position: "insideTopLeft" }} />
+              <Area dataKey="EU AQI" stroke="#22d3ee" strokeWidth={2.5} fill="url(#aqiFill)" dot={false} isAnimationActive={false} connectNulls={false} />
+              <Line dataKey="PM2.5" stroke="#f87171" strokeWidth={2} strokeDasharray="6 3" dot={false} isAnimationActive={false} connectNulls={false} />
+              <Line dataKey="PM10" stroke="#fb923c" strokeWidth={2} strokeDasharray="2 3" dot={false} isAnimationActive={false} connectNulls={false} />
+            </ComposedChart>
           </ResponsiveContainer>
+        </ChartBox>
+        <div className="mt-2 space-y-1">
+          <Legend items={[{ color: "#22d3ee", label: "EU AQI (indeks)" }, { color: "#f87171", label: `PM2.5 (${d.units.pm2_5})`, dashed: true }, { color: "#fb923c", label: `PM10 (${d.units.pm10})`, dashed: true }]} />
         </div>
-        <p className="mt-1 text-xs text-slate-500">PM2.5 ve PM10: {d.units.pm2_5}. EU AQI birimsiz indekstir.</p>
-      </section>
+      </Card>
 
-      <section className="rounded-xl bg-white p-4 shadow-sm">
-        <h2 className="mb-2 font-semibold">Veri kaynağı ve belirsizlik</h2>
+      <Card>
+        <SectionHeader title="Veri kaynağı ve belirsizlik" />
         <ProvenanceList items={d.provenance} />
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-slate-600">
+        <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-fg-soft">
           <li>Tahmin bölgesel bir modele dayanır (yaklaşık kilometre ölçekli); sokak veya mahalle ölçeğini yansıtmaz.</li>
-          <li>Tahmin belirsizliği ileri saatlere doğru artar; yerel yanma kaynakları ve ani rüzgâr değişimleri modelde eksik kalabilir.</li>
-          {d.quality.warnings.map((w, i) => (<li key={i}>{w}</li>))}
+          <li>Belirsizlik ileri saatlere doğru artar; yerel yanma kaynakları ve ani rüzgâr değişimleri modelde eksik kalabilir.</li>
+          {d.quality.warnings.map((w, i) => (
+            <li key={i}>{w}</li>
+          ))}
         </ul>
-      </section>
+      </Card>
     </div>
   );
 }

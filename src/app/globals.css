@@ -1,11 +1,88 @@
 @import "tailwindcss";
 @import "leaflet/dist/leaflet.css";
 
+/* ───── NEFES AI design system: "akıllı şehir kontrol merkezi" ───── */
 @theme inline {
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
+
+  /* surfaces (night blue) */
+  --color-ink-950: #040a18;
+  --color-ink-900: #081226;
+  --color-ink-850: #0b1830;
+  --color-ink-800: #0f1f3d;
+  --color-ink-700: #172c52;
+  --color-ink-600: #243d69;
+  --color-line: #1d3357;
+
+  /* text */
+  --color-fg: #e8f0ff;
+  --color-fg-soft: #b6c5e0;
+  --color-fg-mute: #7f93b5;
+
+  /* accents */
+  --color-neon: #22d3ee;
+  --color-mint: #34d399;
+  --color-amber-signal: #fbbf24;
+  --color-orange-signal: #fb923c;
+  --color-red-signal: #f87171;
+  --color-violet-signal: #a78bfa;
+
+  /* type scale */
+  --text-display: 4.5rem;
+}
+
+:root {
+  color-scheme: dark;
 }
 
 body {
+  background:
+    radial-gradient(1200px 500px at 15% -10%, rgba(34, 211, 238, 0.12), transparent 60%),
+    radial-gradient(900px 500px at 95% 0%, rgba(52, 211, 153, 0.08), transparent 60%),
+    #040a18;
+  background-attachment: fixed;
+  color: var(--color-fg);
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+}
+
+/* Dark-looking OpenStreetMap tiles without a new tile provider */
+.nefes-map .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(190deg) brightness(0.8) contrast(0.95) saturate(0.55);
+}
+.nefes-map.leaflet-container {
+  background: #0a1428;
+  font-family: inherit;
+}
+.nefes-map .leaflet-control-attribution {
+  background: rgba(4, 10, 24, 0.75);
+  color: #7f93b5;
+}
+.nefes-map .leaflet-control-attribution a {
+  color: #22d3ee;
+}
+.nefes-map .leaflet-bar a {
+  background: #0f1f3d;
+  color: #e8f0ff;
+  border-color: #1d3357;
+}
+.nefes-map .leaflet-popup-content-wrapper,
+.nefes-map .leaflet-popup-tip {
+  background: #0f1f3d;
+  color: #e8f0ff;
+}
+
+@keyframes nefes-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.55); }
+  100% { box-shadow: 0 0 0 16px rgba(34, 211, 238, 0); }
+}
+.nefes-pulse {
+  animation: nefes-pulse 2s infinite;
+}
+
+@media print {
+  body { background: #fff !important; color: #000 !important; }
+  .no-print { display: none !important; }
+  .print-card { background: #fff !important; border: 1px solid #ccc !important; color: #000 !important; }
+  .print-card * { color: #000 !important; }
 }

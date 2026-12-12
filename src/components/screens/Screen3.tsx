@@ -2,98 +2,98 @@
 
 import type { PriorityAction, SourceId } from "@/lib/contracts";
 import { useApi } from "../useApi";
-import { ProvenanceList, SampleBanner } from "../Banners";
+import { ErrorBox, Loading, ProvenanceList, SampleBanner } from "../Banners";
+import { Alert, Badge, Card, SectionHeader } from "../ui";
 
-const SOURCE: Record<SourceId, string> = {
-  traffic: "Trafik", heating: "Isınma", industry: "Sanayi", waste: "Atık", unknown: "Belirsiz",
-};
+const SOURCE: Record<SourceId, string> = { traffic: "Trafik", heating: "Isınma", industry: "Sanayi", waste: "Atık", unknown: "Belirsiz" };
 
-function Bar({ label, v }: { label: string; v: number }) {
+function Bar({ label, v, color }: { label: string; v: number; color: string }) {
   return (
     <div className="text-xs">
-      <div className="flex justify-between">
+      <div className="mb-1 flex justify-between text-fg-soft">
         <span>{label}</span>
-        <span className="font-semibold">{v.toFixed(2)}</span>
+        <span className="font-mono font-semibold text-fg">{v.toFixed(2)}</span>
       </div>
-      <div className="h-2 rounded-full bg-slate-200">
-        <div className="h-2 rounded-full bg-slate-700" style={{ width: `${Math.round(v * 100)}%` }} />
+      <div className="h-1.5 rounded-full bg-ink-700">
+        <div className="h-1.5 rounded-full" style={{ width: `${Math.round(v * 100)}%`, background: color }} />
       </div>
     </div>
   );
 }
 
-function ActionCard({ a, rank }: { a: PriorityAction; rank: number }) {
+function ActionCard({ a, rank, hot }: { a: PriorityAction; rank: number; hot: boolean }) {
+  const accent = hot ? "#34d399" : "#22d3ee";
   return (
-    <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <article className="print-card relative overflow-hidden rounded-2xl border border-line bg-ink-850/80 p-4 sm:p-5">
+      <span className="absolute inset-y-0 left-0 w-1" style={{ background: accent }} aria-hidden />
       <header className="flex items-start gap-3">
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-900 text-sm font-bold text-white">
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg font-black text-ink-950" style={{ background: accent }}>
           {rank}
         </span>
-        <div className="flex-1">
-          <h3 className="font-semibold">{a.titleTr}</h3>
-          <p className="text-xs text-slate-500">İlgili hipotez: {SOURCE[a.relatedSource]}</p>
+        <div className="min-w-0 flex-1">
+          <h3 className="font-semibold leading-snug">{a.titleTr}</h3>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            <Badge tone={hot ? "green" : "cyan"}>{hot ? "Hemen uygulanabilir" : "Uzun vadeli"}</Badge>
+            <Badge>{SOURCE[a.relatedSource]} hipotezi</Badge>
+          </div>
         </div>
         <div className="text-right">
-          <p className="text-xs text-slate-500">Öncelik puanı</p>
-          <p className="text-xl font-bold">{a.priorityScore.toFixed(2)}</p>
+          <p className="text-[11px] uppercase tracking-wider text-fg-mute">Öncelik puanı</p>
+          <p className="text-3xl font-black tabular-nums" style={{ color: accent }}>{a.priorityScore.toFixed(2)}</p>
         </div>
       </header>
-      <p className="mt-3 text-sm text-slate-800">
-        <strong>Gerekçe:</strong> {a.rationaleTr}
+      <p className="mt-3 rounded-lg bg-ink-900/60 p-3 text-sm text-fg-soft ring-1 ring-line">
+        <strong className="text-fg">Gerekçe:</strong> {a.rationaleTr}
       </p>
-      <div className="mt-3 grid grid-cols-2 gap-3">
-        <Bar label="Kanıt gücü" v={a.evidenceStrength} />
-        <Bar label="Çevresel fayda potansiyeli" v={a.environmentalBenefitPotential} />
-        <Bar label="Aciliyet" v={a.urgency} />
-        <Bar label="Uygulanabilirlik" v={a.feasibility} />
+      <div className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-4">
+        <Bar label="Kanıt gücü" v={a.evidenceStrength} color="#a78bfa" />
+        <Bar label="Fayda potansiyeli" v={a.environmentalBenefitPotential} color="#34d399" />
+        <Bar label="Aciliyet" v={a.urgency} color="#fb923c" />
+        <Bar label="Uygulanabilirlik" v={a.feasibility} color="#22d3ee" />
       </div>
-      <p className="mt-2 text-xs text-slate-500">{a.benefitNoteTr}</p>
+      <p className="mt-3 text-xs text-fg-mute">{a.benefitNoteTr}</p>
     </article>
   );
 }
 
 export function Screen3() {
   const { response, loading, error, isSample } = useApi("/api/analysis/priorities");
-  if (loading) return <p className="p-6 text-slate-500">Yükleniyor…</p>;
+  if (loading) return <Loading />;
   const d = response?.data;
-  if (!d)
-    return (
-      <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-900">
-        {error ?? "Öncelik listesi alınamadı."}
-      </p>
-    );
+  if (!d) return <ErrorBox>{error ?? "Öncelik listesi alınamadı."}</ErrorBox>;
   if (d.insufficientData || d.actions.length === 0)
-    return <p className="rounded-lg bg-slate-100 p-6 text-center font-semibold">Yeterli veri yok; öncelik sıralaması üretilmedi.</p>;
+    return <p className="rounded-xl bg-ink-800 p-8 text-center text-lg font-semibold text-fg-soft">Yeterli veri yok; öncelik sıralaması üretilmedi.</p>;
 
   const sorted = [...d.actions].sort((a, b) => b.priorityScore - a.priorityScore);
-  const groups: Array<[string, PriorityAction["horizon"]]> = [
-    ["Hemen uygulanabilir", "immediate"],
-    ["Uzun vadeli", "long_term"],
+  const top = sorted[0];
+  const groups: Array<[string, string, PriorityAction["horizon"]]> = [
+    ["Hemen uygulanabilir", "Kısa sürede başlatılabilecek adımlar", "immediate"],
+    ["Uzun vadeli", "Planlama ve yatırım gerektiren adımlar", "long_term"],
   ];
 
   return (
     <div className="space-y-5">
       {isSample && <SampleBanner />}
-      <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
-        Öncelikler deneysel hipotezlere dayanır. Faydalar <strong>potansiyeldir</strong>; gerçekleşmiş bir iyileşme değildir.
-      </p>
-      {groups.map(([title, horizon]) => {
+      <Card glow>
+        <p className="text-xs font-semibold uppercase tracking-widest text-mint">Sistemin önerisi</p>
+        <p className="mt-1 text-xl font-bold leading-snug sm:text-2xl">Önce: {top.titleTr}</p>
+        <p className="mt-1 text-sm text-fg-soft">{sorted.length} müdahale; kanıt gücü, fayda potansiyeli, aciliyet ve uygulanabilirliğe göre sıralandı.</p>
+      </Card>
+      <Alert tone="amber">Öncelikler deneysel hipotezlere dayanır. Faydalar <strong>potansiyeldir</strong>; gerçekleşmiş bir iyileşme değildir.</Alert>
+
+      {groups.map(([title, hint, horizon]) => {
         const list = sorted.filter((a) => a.horizon === horizon);
         return (
           <section key={horizon} className="space-y-3">
-            <h2 className="font-semibold">{title}</h2>
-            {list.length === 0 ? (
-              <p className="text-sm text-slate-500">Bu grupta öneri yok.</p>
-            ) : (
-              list.map((a) => <ActionCard key={a.id} a={a} rank={sorted.indexOf(a) + 1} />)
-            )}
+            <SectionHeader title={title} hint={hint} />
+            {list.length === 0 ? <p className="text-sm text-fg-mute">Bu grupta öneri yok.</p> : list.map((a) => <ActionCard key={a.id} a={a} rank={sorted.indexOf(a) + 1} hot={horizon === "immediate"} />)}
           </section>
         );
       })}
-      <section className="rounded-xl bg-white p-4 shadow-sm">
-        <h2 className="mb-2 font-semibold">Veri kaynağı</h2>
+      <Card>
+        <SectionHeader title="Veri kaynağı" />
         <ProvenanceList items={d.provenance} />
-      </section>
+      </Card>
     </div>
   );
 }

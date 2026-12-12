@@ -3,90 +3,39 @@
 import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import type { Confidence, SourceHypothesis, SourceId } from "@/lib/contracts";
 import { useApi } from "../useApi";
-import { ProvenanceList, SampleBanner } from "../Banners";
+import { ErrorBox, Loading, ProvenanceList, SampleBanner } from "../Banners";
+import { Alert, Badge, Card, ChartBox, SectionHeader, chartStyle, type Tone } from "../ui";
 
 const COLORS: Record<SourceId, string> = {
-  traffic: "#2563eb",
-  heating: "#ea580c",
-  industry: "#64748b",
-  waste: "#65a30d",
+  traffic: "#22d3ee",
+  heating: "#fb923c",
+  industry: "#94a3b8",
+  waste: "#84cc16",
   unknown: "#a78bfa",
 };
 
-export const CONFIDENCE: Record<Confidence, { label: string; cls: string }> = {
-  high: { label: "Yüksek güven", cls: "bg-emerald-100 text-emerald-900" },
-  medium: { label: "Orta güven", cls: "bg-sky-100 text-sky-900" },
-  low: { label: "Düşük güven", cls: "bg-amber-100 text-amber-900" },
-  insufficient: { label: "Yetersiz veri", cls: "bg-slate-200 text-slate-800" },
+const CONFIDENCE: Record<Confidence, { label: string; tone: Tone }> = {
+  high: { label: "Yüksek güven", tone: "green" },
+  medium: { label: "Orta güven", tone: "cyan" },
+  low: { label: "Düşük güven", tone: "amber" },
+  insufficient: { label: "Yetersiz veri", tone: "neutral" },
 };
 
 export function ConfidenceBadge({ c }: { c: Confidence }) {
-  return (
-    <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${CONFIDENCE[c].cls}`}>
-      {CONFIDENCE[c].label}
-    </span>
-  );
+  return <Badge tone={CONFIDENCE[c].tone}>{CONFIDENCE[c].label}</Badge>;
 }
 
-function HypothesisCard({ h }: { h: SourceHypothesis }) {
+function Layer({ title, items, tone }: { title: string; items: string[]; tone: string }) {
   return (
-    <article className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <header className="flex flex-wrap items-center gap-2">
-        <span className="inline-block h-3 w-3 rounded-full" style={{ background: COLORS[h.id] }} aria-hidden />
-        <h3 className="font-semibold">{h.labelTr}</h3>
-        <ConfidenceBadge c={h.confidence} />
-        <span className="ml-auto text-sm text-slate-600">
-          Hipotez skoru: <strong>{h.score == null ? "—" : h.score.toFixed(2)}</strong>
-        </span>
-      </header>
-
-      {h.confidence === "insufficient" && (
-        <p className="mt-2 text-sm text-slate-600">
-          Yeterli veri yok; bu kaynak için sonuç üretilmedi.
-        </p>
-      )}
-
-      {h.evidence.length > 0 && (
-        <ol className="mt-3 space-y-2">
-          {h.evidence.map((e, i) => (
-            <li key={e.id} className="flex gap-2 rounded-lg bg-slate-50 p-2 text-sm">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white">
-                {i + 1}
-              </span>
-              <div>
-                <p>
-                  {e.descriptionTr}{" "}
-                  <span className={`text-xs font-semibold ${e.direction === "supports" ? "text-emerald-700" : "text-red-700"}`}>
-                    ({e.direction === "supports" ? "destekliyor" : "zayıflatıyor"})
-                  </span>
-                </p>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {Object.entries(e.metrics)
-                    .map(([k, v]) => `${k}: ${v ?? "—"}`)
-                    .join(" · ")}
-                </p>
-              </div>
-            </li>
-          ))}
-        </ol>
-      )}
-
-      <Details title="Alternatif açıklamalar" items={h.alternativesTr} />
-      <Details title="Eksik veriler" items={h.missingDataTr} />
-    </article>
-  );
-}
-
-function Details({ title, items }: { title: string; items: string[] }) {
-  return (
-    <details className="mt-2 text-sm">
-      <summary className="cursor-pointer font-medium text-slate-700">
-        {title} ({items.length})
+    <details className="group rounded-lg bg-ink-900/60 text-sm ring-1 ring-line">
+      <summary className="flex cursor-pointer items-center justify-between px-3 py-2 font-medium text-fg-soft">
+        <span>{title}</span>
+        <span className={`rounded-full px-2 text-xs ${tone}`}>{items.length}</span>
       </summary>
       {items.length === 0 ? (
-        <p className="mt-1 text-slate-500">Kayıt yok.</p>
+        <p className="px-3 pb-3 text-fg-mute">Kayıt yok.</p>
       ) : (
-        <ul className="mt-1 list-disc space-y-1 pl-5 text-slate-700">
+        <ul className="list-disc space-y-1 px-8 pb-3 text-fg-soft">
           {items.map((t, i) => (
             <li key={i}>{t}</li>
           ))}
@@ -96,76 +45,115 @@ function Details({ title, items }: { title: string; items: string[] }) {
   );
 }
 
+function HypothesisCard({ h }: { h: SourceHypothesis }) {
+  const pct = h.score == null ? 0 : Math.round(h.score * 100);
+  return (
+    <article className="print-card relative overflow-hidden rounded-2xl border border-line bg-ink-850/80 p-4 sm:p-5">
+      <span className="absolute inset-y-0 left-0 w-1" style={{ background: COLORS[h.id] }} aria-hidden />
+      <header className="flex flex-wrap items-center gap-2">
+        <h3 className="text-lg font-semibold">{h.labelTr}</h3>
+        <ConfidenceBadge c={h.confidence} />
+        <div className="ml-auto text-right">
+          <p className="text-[11px] uppercase tracking-wider text-fg-mute">Hipotez skoru</p>
+          <p className="text-2xl font-bold tabular-nums">{h.score == null ? "—" : h.score.toFixed(2)}</p>
+        </div>
+      </header>
+      <div className="mt-2 h-1.5 rounded-full bg-ink-700" aria-hidden>
+        <div className="h-1.5 rounded-full" style={{ width: `${pct}%`, background: COLORS[h.id] }} />
+      </div>
+
+      {h.confidence === "insufficient" && (
+        <p className="mt-3 rounded-lg bg-ink-800 p-3 text-sm text-fg-soft">Yeterli veri yok; bu kaynak için sonuç üretilmedi.</p>
+      )}
+
+      {h.evidence.length > 0 && (
+        <div className="mt-4">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-fg-mute">Kanıtlar</p>
+          <ol className="space-y-2">
+            {h.evidence.map((e, i) => (
+              <li key={e.id} className="flex gap-3 rounded-lg bg-ink-900/60 p-3 text-sm ring-1 ring-line">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-neon/15 text-xs font-bold text-neon ring-1 ring-neon/40">{i + 1}</span>
+                <div>
+                  <p className="text-fg">
+                    {e.descriptionTr}{" "}
+                    <Badge tone={e.direction === "supports" ? "green" : "red"}>{e.direction === "supports" ? "destekliyor" : "zayıflatıyor"}</Badge>
+                  </p>
+                  <p className="mt-1 font-mono text-[11px] text-fg-mute">
+                    {Object.entries(e.metrics).map(([k, v]) => `${k}: ${v ?? "—"}`).join("  ·  ")}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
+      <div className="mt-4 grid gap-2 sm:grid-cols-2">
+        <Layer title="Alternatif açıklamalar" items={h.alternativesTr} tone="bg-violet-signal/15 text-violet-signal" />
+        <Layer title="Eksik veriler" items={h.missingDataTr} tone="bg-amber-signal/15 text-amber-signal" />
+      </div>
+    </article>
+  );
+}
+
 export function Screen2() {
   const { response, loading, error, isSample } = useApi("/api/analysis/sources");
-  if (loading) return <p className="p-6 text-slate-500">Yükleniyor…</p>;
+  if (loading) return <Loading />;
   const d = response?.data;
-  if (!d)
-    return (
-      <p role="alert" className="rounded-lg bg-red-50 p-4 text-red-900">
-        {error ?? "Analiz alınamadı."}
-      </p>
-    );
+  if (!d) return <ErrorBox>{error ?? "Analiz alınamadı."}</ErrorBox>;
 
-  const scored = d.hypotheses.filter((h) => h.score != null);
-  const ring = scored.map((h) => ({ id: h.id, name: h.labelTr, value: h.score as number }));
+  const ring = d.hypotheses.filter((h) => h.score != null).map((h) => ({ id: h.id, name: h.labelTr, value: h.score as number }));
 
   return (
     <div className="space-y-5">
       {isSample && <SampleBanner />}
-      <div role="note" className="rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950">
-        <strong>Bilimsel belirsizlik uyarısı:</strong> {d.disclaimerTr}
-      </div>
+      <Alert tone="violet" title="Deneysel analiz · bilimsel belirsizlik uyarısı:">
+        {d.disclaimerTr}
+      </Alert>
 
-      <section className="rounded-xl bg-white p-4 shadow-sm">
-        <h2 className="font-semibold">Hipotez skorları (deneysel)</h2>
-        <p className="text-xs text-slate-500">Göreli olasılık skorları; gerçek kaynak katkısını göstermez.</p>
+      <Card glow>
+        <SectionHeader title="Hipotez skorları" hint="Deneysel, açıklanabilir skorlar — kaynak katkısı veya emisyon ölçümü değildir" right={<Badge tone="violet">deneysel</Badge>} />
         {d.insufficientData || ring.length === 0 ? (
-          <p className="mt-4 rounded-lg bg-slate-100 p-6 text-center font-semibold text-slate-700">
-            Yeterli veri yok
-          </p>
+          <p className="rounded-xl bg-ink-800 p-8 text-center text-lg font-semibold text-fg-soft">Yeterli veri yok</p>
         ) : (
-          <div className="flex flex-col items-center gap-4 sm:flex-row">
-            <div className="h-64 w-full sm:w-1/2" role="img" aria-label="Hipotez skorları halka grafiği">
+          <div className="grid items-center gap-4 md:grid-cols-2">
+            <ChartBox h="h-72" label="Hipotez skorları halka grafiği">
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
-                  <Pie data={ring} dataKey="value" nameKey="name" innerRadius="55%" outerRadius="85%" paddingAngle={2} isAnimationActive={false}>
+                  <Pie data={ring} dataKey="value" nameKey="name" innerRadius="58%" outerRadius="88%" paddingAngle={3} stroke="#081226" strokeWidth={3} isAnimationActive={false}>
                     {ring.map((r) => (
                       <Cell key={r.id} fill={COLORS[r.id]} />
                     ))}
                   </Pie>
-                  <Tooltip formatter={(v) => `skor ${Number(v).toFixed(2)}`} />
+                  <Tooltip {...chartStyle.tooltip} formatter={(v) => `skor ${Number(v).toFixed(2)}`} />
                 </PieChart>
               </ResponsiveContainer>
-            </div>
-            <ul className="w-full space-y-2 text-sm sm:w-1/2">
+            </ChartBox>
+            <ul className="space-y-2">
               {d.hypotheses.map((h) => (
-                <li key={h.id} className="flex items-center gap-2">
-                  <span className="inline-block h-3 w-3 rounded-full" style={{ background: COLORS[h.id] }} aria-hidden />
+                <li key={h.id} className="flex items-center gap-3 rounded-lg bg-ink-800/70 px-3 py-2 ring-1 ring-line">
+                  <span className="h-3 w-3 rounded-full" style={{ background: COLORS[h.id] }} aria-hidden />
                   <span className="font-medium">{h.labelTr}</span>
-                  <span className="text-slate-600">
-                    {h.score == null ? "skor yok" : h.score.toFixed(2)}
-                  </span>
+                  <span className="ml-auto font-mono text-sm text-fg-soft">{h.score == null ? "skor yok" : h.score.toFixed(2)}</span>
                   <ConfidenceBadge c={h.confidence} />
                 </li>
               ))}
             </ul>
           </div>
         )}
-      </section>
+      </Card>
 
       <section className="space-y-3">
-        <h2 className="font-semibold">Kanıtlar ve belirsizlikler</h2>
+        <SectionHeader title="Kanıt, alternatif ve eksik veri katmanları" />
         {d.hypotheses.map((h) => (
           <HypothesisCard key={h.id} h={h} />
         ))}
       </section>
 
-      <section className="rounded-xl bg-white p-4 shadow-sm">
-        <h2 className="mb-2 font-semibold">Veri kaynağı</h2>
+      <Card>
+        <SectionHeader title="Veri kaynağı" hint={`Analiz ${d.features.sampleHours} saatlik veriye dayanıyor`} />
         <ProvenanceList items={d.provenance} />
-        <p className="mt-2 text-xs text-slate-500">Analiz {d.features.sampleHours} saatlik veriye dayanıyor.</p>
-      </section>
+      </Card>
     </div>
   );
 }

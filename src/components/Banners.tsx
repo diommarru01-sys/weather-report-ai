@@ -1,60 +1,57 @@
 import type { DataOrigin, Provenance } from "@/lib/contracts";
+import { Alert, Badge, type Tone } from "./ui";
 
-const ORIGIN: Record<DataOrigin, { label: string; cls: string }> = {
-  measurement: { label: "ölçüm", cls: "bg-emerald-100 text-emerald-900" },
-  model: { label: "model", cls: "bg-sky-100 text-sky-900" },
-  forecast: { label: "tahmin", cls: "bg-indigo-100 text-indigo-900" },
-  fallback: { label: "yedek veri", cls: "bg-amber-100 text-amber-900" },
-  simulation: { label: "simülasyon", cls: "bg-purple-100 text-purple-900" },
+const ORIGIN: Record<DataOrigin, { label: string; tone: Tone }> = {
+  measurement: { label: "ölçüm", tone: "green" },
+  model: { label: "model", tone: "cyan" },
+  forecast: { label: "tahmin", tone: "violet" },
+  fallback: { label: "yedek veri", tone: "amber" },
+  simulation: { label: "simülasyon", tone: "violet" },
 };
 
 export function OriginBadge({ origin }: { origin: DataOrigin }) {
   const o = ORIGIN[origin];
-  return (
-    <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${o.cls}`}>
-      {o.label}
-    </span>
-  );
+  return <Badge tone={o.tone}>{o.label}</Badge>;
 }
 
 export function SampleBanner() {
   return (
-    <div
-      role="status"
-      className="rounded-lg border-2 border-dashed border-amber-500 bg-amber-50 px-4 py-3 text-sm text-amber-950"
-    >
-      <strong>⚠ Örnek veri.</strong> Bu ekrandaki değerler arayüz geliştirmek için
-      uydurulmuş sentetik verilerdir; gerçek ölçüm veya model çıktısı değildir.
-    </div>
+    <Alert tone="amber" role="status" title="⚠ Örnek veri.">
+      Bu ekrandaki değerler arayüz geliştirmek için uydurulmuş sentetik verilerdir; gerçek ölçüm veya model çıktısı değildir.
+    </Alert>
   );
 }
 
 export function FallbackBanner() {
   return (
-    <div
-      role="status"
-      className="rounded-lg border-2 border-amber-500 bg-amber-100 px-4 py-3 text-sm text-amber-950"
-    >
-      <strong>Yedek veri kullanılıyor.</strong> Canlı veri kaynağına ulaşılamadı; gösterilen
-      değerler güncel olmayabilir.
-    </div>
+    <Alert tone="amber" role="status" title="Yedek veri kullanılıyor.">
+      Canlı veri kaynağına ulaşılamadı; gösterilen değerler güncel olmayabilir.
+    </Alert>
   );
 }
 
 export function ProvenanceList({ items }: { items: Provenance[] }) {
   return (
-    <ul className="space-y-1 text-xs text-slate-600">
+    <ul className="space-y-1.5 text-xs text-fg-soft">
       {items.map((p, i) => (
         <li key={i} className="flex flex-wrap items-center gap-2">
           <OriginBadge origin={p.origin} />
           <span>{p.source}</span>
-          <span className="text-slate-400">·</span>
+          <span className="text-fg-mute">·</span>
           <time dateTime={p.fetchedAt}>{formatTime(p.fetchedAt)}</time>
-          {p.note && <span className="text-slate-500">— {p.note}</span>}
+          {p.note && <span className="text-fg-mute">— {p.note}</span>}
         </li>
       ))}
     </ul>
   );
+}
+
+export function ErrorBox({ children }: { children: React.ReactNode }) {
+  return <Alert tone="red" role="alert">{children}</Alert>;
+}
+
+export function Loading() {
+  return <p className="p-6 text-fg-mute">Yükleniyor…</p>;
 }
 
 export function formatTime(iso: string): string {

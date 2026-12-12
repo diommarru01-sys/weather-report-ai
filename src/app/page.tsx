@@ -3,42 +3,65 @@
 import { useState } from "react";
 import { Screen1 } from "@/components/screens/Screen1";
 import { Screen2 } from "@/components/screens/Screen2";
-import { Screen6 } from "@/components/screens/Screen6";
 import { Screen3 } from "@/components/screens/Screen3";
 import { Screen4 } from "@/components/screens/Screen4";
 import { Screen5 } from "@/components/screens/Screen5";
+import { Screen6 } from "@/components/screens/Screen6";
 
 const TABS = [
-  { id: "now", label: "Bugün", title: "Bugün Karabük'te hava nasıl?" },
-  { id: "sources", label: "Kaynak", title: "Kirlilik nereden geliyor?" },
-  { id: "priorities", label: "Öncelik", title: "Önce nereye bakılmalı?" },
-  { id: "health", label: "Sağlık", title: "Kimler dikkat etmeli?" },
-  { id: "forecast", label: "Yarın", title: "Yarın nasıl olacak?" },
-  { id: "report", label: "Belediye", title: "Belediye için öneriler" },
+  { id: "now", label: "Bugün", icon: "◉", title: "Bugün Karabük'te hava nasıl?" },
+  { id: "sources", label: "Kaynak", icon: "◈", title: "Kirlilik nereden geliyor?" },
+  { id: "priorities", label: "Öncelik", icon: "▲", title: "Önce nereye bakılmalı?" },
+  { id: "health", label: "Sağlık", icon: "♥", title: "Kimler dikkat etmeli?" },
+  { id: "forecast", label: "Yarın", icon: "◔", title: "Yarın nasıl olacak?" },
+  { id: "report", label: "Belediye", icon: "▤", title: "Belediye için öneriler" },
 ] as const;
 
+type TabId = (typeof TABS)[number]["id"];
+
 export default function Home() {
-  const [tab, setTab] = useState<(typeof TABS)[number]["id"]>("now");
+  const [tab, setTab] = useState<TabId>("now");
   const active = TABS.find((t) => t.id === tab)!;
+  const sampleMode = process.env.NEXT_PUBLIC_API_MODE !== "live";
 
   return (
-    <div className="mx-auto w-full max-w-5xl flex-1 px-4 pb-10">
-      <header className="py-5">
-        <h1 className="text-2xl font-bold">NEFES AI</h1>
-        <p className="text-sm text-slate-600">Karabük hava kalitesi karar destek sistemi</p>
+    <div className="mx-auto w-full max-w-6xl flex-1 px-4 pb-12">
+      <header className="no-print flex flex-wrap items-center gap-4 py-6">
+        <div
+          className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-neon to-mint text-xl font-black text-ink-950 shadow-[0_0_30px_rgba(34,211,238,.35)]"
+          aria-hidden
+        >
+          N
+        </div>
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
+            NEFES <span className="text-neon">AI</span>
+          </h1>
+          <p className="text-sm text-fg-soft">Karabük hava kalitesi karar destek sistemi</p>
+        </div>
+        <div className="ml-auto flex items-center gap-2 text-xs">
+          <span className="inline-flex items-center gap-2 rounded-full bg-ink-800 px-3 py-1.5 ring-1 ring-line">
+            <span className={`h-2 w-2 rounded-full ${sampleMode ? "bg-amber-signal" : "bg-mint nefes-pulse"}`} aria-hidden />
+            {sampleMode ? "Örnek veri modu" : "Canlı veri"}
+          </span>
+        </div>
       </header>
 
-      <nav aria-label="Ekranlar" className="sticky top-0 z-[1000] -mx-4 mb-4 overflow-x-auto bg-slate-50/95 px-4 py-2 backdrop-blur">
-        <ul className="flex gap-2">
-          {TABS.map((t) => (
+      <nav aria-label="Ekranlar" className="no-print sticky top-0 z-[1000] -mx-4 mb-6 overflow-x-auto bg-ink-950/80 px-4 py-2 backdrop-blur">
+        <ul className="flex gap-1 rounded-2xl bg-ink-850/80 p-1 ring-1 ring-line sm:inline-flex">
+          {TABS.map((t, i) => (
             <li key={t.id}>
               <button
                 onClick={() => setTab(t.id)}
                 aria-current={t.id === tab ? "page" : undefined}
-                className={`whitespace-nowrap rounded-full px-4 py-2 text-sm font-medium ${
-                  t.id === tab ? "bg-slate-900 text-white" : "bg-white text-slate-700 ring-1 ring-slate-300"
+                className={`flex items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                  t.id === tab
+                    ? "bg-gradient-to-r from-neon/90 to-mint/90 text-ink-950 shadow-[0_0_20px_rgba(34,211,238,.3)]"
+                    : "text-fg-soft hover:bg-ink-700 hover:text-fg"
                 }`}
               >
+                <span className="text-xs opacity-70" aria-hidden>{i + 1}</span>
+                <span aria-hidden>{t.icon}</span>
                 {t.label}
               </button>
             </li>
@@ -47,24 +70,17 @@ export default function Home() {
       </nav>
 
       <main>
-        <h2 className="mb-3 text-xl font-semibold">{active.title}</h2>
-        {tab === "now" ? (
-          <Screen1 />
-        ) : tab === "sources" ? (
-          <Screen2 />
-        ) : tab === "report" ? (
-          <Screen6 />
-        ) : tab === "priorities" ? (
-          <Screen3 />
-        ) : tab === "health" ? (
-          <Screen4 />
-        ) : (
-          <Screen5 />
-        )}
+        <h2 className="mb-4 text-xl font-bold tracking-tight sm:text-2xl">{active.title}</h2>
+        {tab === "now" && <Screen1 />}
+        {tab === "sources" && <Screen2 />}
+        {tab === "priorities" && <Screen3 />}
+        {tab === "health" && <Screen4 />}
+        {tab === "forecast" && <Screen5 />}
+        {tab === "report" && <Screen6 />}
       </main>
 
-      <footer className="mt-10 border-t border-slate-200 pt-4 text-xs text-slate-500">
-        Bu sistem tıbbi tavsiye vermez; kaynak analizleri deneysel hipotezlerdir.
+      <footer className="no-print mt-12 border-t border-line pt-4 text-xs text-fg-mute">
+        NEFES AI bir karar destek prototipidir. Tıbbi tavsiye vermez; kaynak analizleri deneysel hipotezlerdir.
       </footer>
     </div>
   );
