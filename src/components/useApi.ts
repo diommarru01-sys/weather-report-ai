@@ -7,19 +7,33 @@
  * Default is "mock" (clearly labelled synthetic sample data).
  */
 import { useEffect, useState } from "react";
-import type { AirQualitySnapshot, ApiResponse } from "@/lib/contracts";
+import type {
+  AirQualitySnapshot,
+  ApiResponse,
+  MunicipalReport,
+  PriorityList,
+  SourceAnalysis,
+} from "@/lib/contracts";
 import { mockAirCurrent } from "./mockData";
+import { mockPriorities, mockReport, mockSources } from "./mockAnalysis";
 
 const MODE = process.env.NEXT_PUBLIC_API_MODE === "live" ? "live" : "mock";
 const BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 
 interface Endpoints {
   "/api/air/current": AirQualitySnapshot;
+  "/api/analysis/sources": SourceAnalysis;
+  "/api/analysis/priorities": PriorityList;
+  /** Served by POST in live mode (body: ReportRequest); GET in mock mode. */
+  "/api/report": MunicipalReport;
 }
 type Path = keyof Endpoints;
 
 const mocks: { [P in Path]: () => ApiResponse<Endpoints[P]> } = {
   "/api/air/current": mockAirCurrent,
+  "/api/analysis/sources": mockSources,
+  "/api/analysis/priorities": mockPriorities,
+  "/api/report": mockReport,
 };
 
 export interface ApiState<T> {
@@ -30,7 +44,7 @@ export interface ApiState<T> {
   isSample: boolean;
 }
 
-export function useApi<P extends Path>(path: P): ApiState<Endpoints[P]> {
+export function useApi<P extends Path>(path: P, body?: unknown): ApiState<Endpoints[P]> {
   const [state, setState] = useState<ApiState<Endpoints[P]>>({
     response: null,
     loading: true,
@@ -50,7 +64,11 @@ export function useApi<P extends Path>(path: P): ApiState<Endpoints[P]> {
         clearTimeout(t);
       };
     }
-    fetch(`${BASE}${path}`)
+    const init: RequestInit | undefined =
+      path === "/api/report"
+        ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body ?? {}) }
+        : undefined;
+    fetch(`${BASE}${path}`, init)
       .then((r) => r.json() as Promise<ApiResponse<Endpoints[P]>>)
       .then((response) => {
         if (!cancelled)
@@ -63,6 +81,7 @@ export function useApi<P extends Path>(path: P): ApiState<Endpoints[P]> {
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path]);
 
   return state;

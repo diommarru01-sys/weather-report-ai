@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { Screen1 } from "@/components/screens/Screen1";
+import { Screen2 } from "@/components/screens/Screen2";
+import { Screen6 } from "@/components/screens/Screen6";
 import { Placeholder } from "@/components/screens/Placeholder";
 
 const TABS = [
@@ -44,7 +46,15 @@ export default function Home() {
 
       <main>
         <h2 className="mb-3 text-xl font-semibold">{active.title}</h2>
-        {tab === "now" ? <Screen1 /> : <Placeholder title={active.title} />}
+        {tab === "now" ? (
+          <Screen1 />
+        ) : tab === "sources" ? (
+          <Screen2 />
+        ) : tab === "report" ? (
+          <Screen6 />
+        ) : (
+          <Placeholder title={active.title} />
+        )}
       </main>
 
       <footer className="mt-10 border-t border-slate-200 pt-4 text-xs text-slate-500">
