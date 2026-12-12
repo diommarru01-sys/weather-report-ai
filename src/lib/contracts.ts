@@ -1,0 +1,359 @@
+/**
+ * NEFES AI — shared data contracts (v0.1)
+ *
+ * Single source of truth for types shared by backend, AI and frontend.
+ * Types only: no runtime code, no dependencies. Changes go through a PR
+ * that all three developers review.
+ *
+ * Scientific rules encoded here:
+ *  - every dataset carries Provenance (measurement / model / forecast / fallback / simulation);
+ *  - missing values are null, never 0 or an invented number;
+ *  - source hypotheses are experimental explainable scores, NOT emission shares;
+ *  - insufficient data => confidence "insufficient", no conclusion.
+ */
+
+export const CONTRACT_VERSION = "0.1.0" as const;
+
+/* ───────────── Common ───────────── */
+
+/** ISO 8601 timestamp. Hourly series use local time with offset (Europe/Istanbul). */
+export type ISODateTime = string;
+
+export interface Coordinates {
+  lat: number;
+  lon: number;
+  /** Metres above sea level, if known. */
+  elevationM?: number;
+}
+
+export type Pollutant = "pm2_5" | "pm10" | "no2" | "so2" | "co" | "o3";
+
+/** Units as returned by Open-Meteo. Always carried with the data, never assumed. */
+export interface Units {
+  pm2_5: "μg/m³";
+  pm10: "μg/m³";
+  no2: "μg/m³";
+  so2: "μg/m³";
+  co: "μg/m³";
+  o3: "μg/m³";
+  temperature: "°C";
+  windSpeed: "km/h" | "m/s";
+  windDirection: "°";
+  humidity: "%";
+  pressure: "hPa";
+  boundaryLayerHeight: "m";
+  precipitation: "mm";
+}
+
+/* ───────────── Provenance & data quality ───────────── */
+
+/**
+ * measurement: real instrument reading at a station.
+ * model: regional model analysis (e.g. CAMS via Open-Meteo, ~11 km grid) — NOT a street-scale measurement.
+ * forecast: model prediction for the future.
+ * fallback: clearly labelled backup data used when the API is unreachable.
+ * simulation: scenario/what-if computation.
+ */
+export type DataOrigin = "measurement" | "model" | "forecast" | "fallback" | "simulation";
+
+export interface Provenance {
+  origin: DataOrigin;
+  /** Human-readable provider, e.g. "Open-Meteo Air Quality API (CAMS Europe)". */
+  source: string;
+  /** Endpoint URL without secrets. */
+  sourceUrl?: string;
+  fetchedAt: ISODateTime;
+  /** Model resolution in km if origin is model/forecast. */
+  spatialResolutionKm?: number;
+  /** Free-text caveat shown in the UI, e.g. "Regional model, not station data". */
+  note?: string;
+}
+
+export interface DataQuality {
+  /** 0–1 share of expected hourly values that are present. */
+  completeness: number;
+  expectedPoints: number;
+  presentPoints: number;
+  /** Pollutants / variables with gaps in the series. */
+  missing: Array<Pollutant | "weather">;
+  /** Values flagged as implausible (negative, absurdly large) and set to null. */
+  invalidValuesDropped: number;
+  warnings: string[];
+}
+
+/* ───────────── Air quality index (European AQI) ───────────── */
+
+export type AqiStandard = "EU_AQI";
+
+/** Six European AQI categories, in order. Index bands follow Open-Meteo's european_aqi scale. */
+export type EaqiCategoryId =
+  | "good"
+  | "fair"
+  | "moderate"
+  | "poor"
+  | "very_poor"
+  | "extremely_poor";
+
+export interface EaqiCategory {
+  id: EaqiCategoryId;
+  /** Turkish label for UI. */
+  labelTr: string;
+  /** Inclusive lower bound, exclusive upper bound; last band has upper = null. */
+  min: number;
+  max: number | null;
+  /** Hex colour used by gauge, hourly strip and map. */
+  color: string;
+}
+
+/** Canonical table. Use this for every AQI colour/label so screens stay consistent. */
+export const EAQI_CATEGORIES: readonly EaqiCategory[] = [
+  { id: "good", labelTr: "İyi", min: 0, max: 20, color: "#50F0E6" },
+  { id: "fair", labelTr: "Orta", min: 20, max: 40, color: "#50CCAA" },
+  { id: "moderate", labelTr: "Hassas gruplar için sağlıksız", min: 40, max: 60, color: "#F0E641" },
+  { id: "poor", labelTr: "Sağlıksız", min: 60, max: 80, color: "#FF5050" },
+  { id: "very_poor", labelTr: "Çok sağlıksız", min: 80, max: 100, color: "#960032" },
+  { id: "extremely_poor", labelTr: "Tehlikeli", min: 100, max: null, color: "#7D2181" },
+] as const;
+
+/* ───────────── Stations ───────────── */
+
+export interface Station {
+  id: string;
+  name: string;
+  coordinates: Coordinates;
+  /** "official" = national monitoring network, "model_grid" = Open-Meteo grid point (not a station). */
+  kind: "official" | "other_network" | "model_grid";
+  operator?: string;
+  pollutants: Pollutant[];
+  /** Latest reading if available. Null for model_grid points. */
+  latest?: AirPoint | null;
+  provenance: Provenance;
+}
+
+/* ───────────── Air quality & weather ───────────── */
+
+export interface AirPoint {
+  time: ISODateTime;
+  pm2_5: number | null;
+  pm10: number | null;
+  no2: number | null;
+  so2: number | null;
+  co: number | null;
+  o3: number | null;
+  /** European AQI index value (Open-Meteo `european_aqi`). */
+  eaqi: number | null;
+}
+
+export interface WeatherPoint {
+  time: ISODateTime;
+  temperature: number | null;
+  windSpeed: number | null;
+  /** Direction the wind comes FROM, degrees (0 = north). */
+  windDirection: number | null;
+  humidity: number | null;
+  pressure: number | null;
+  boundaryLayerHeight: number | null;
+  precipitation: number | null;
+}
+
+/** Ekran 1 — GET /api/air/current */
+export interface AirQualitySnapshot {
+  contractVersion: typeof CONTRACT_VERSION;
+  location: { name: string; coordinates: Coordinates };
+  aqiStandard: AqiStandard;
+  units: Units;
+  current: AirPoint;
+  currentCategory: EaqiCategoryId | null;
+  /** Last 24 hours, oldest first. */
+  last24h: AirPoint[];
+  weather: WeatherPoint[];
+  stations: Station[];
+  quality: DataQuality;
+  /** One provenance per dataset used (air, weather, stations). */
+  provenance: Provenance[];
+}
+
+/* ───────────── Ekran 5 — Forecast ───────────── */
+
+export interface ForecastPoint extends AirPoint {
+  category: EaqiCategoryId | null;
+  weather: WeatherPoint | null;
+}
+
+/** GET /api/air/forecast */
+export interface AirQualityForecast {
+  contractVersion: typeof CONTRACT_VERSION;
+  location: { name: string; coordinates: Coordinates };
+  aqiStandard: AqiStandard;
+  units: Units;
+  /** Next 24–48 hours, hourly, oldest first. */
+  hourly: ForecastPoint[];
+  /** Plain-language citizen summary. Generated from the numbers; must not add new numbers. */
+  plainSummaryTr: string;
+  quality: DataQuality;
+  provenance: Provenance[];
+}
+
+/* ───────────── Ekran 2 — Source hypotheses ───────────── */
+
+export type SourceId = "traffic" | "heating" | "industry" | "waste" | "unknown";
+
+/** "insufficient" => the engine refuses to draw a conclusion. */
+export type Confidence = "insufficient" | "low" | "medium" | "high";
+
+/** A concrete, checkable data clue backing (or weakening) a hypothesis. */
+export interface EvidenceItem {
+  id: string;
+  /** What was observed, e.g. "NO2 rises 07:00–09:00 on weekdays". */
+  descriptionTr: string;
+  /** Numbers computed by the engine; AI may only quote these. */
+  metrics: Record<string, number | string | null>;
+  direction: "supports" | "weakens";
+  /** 0–1 weight inside the engine, not a probability. */
+  strength: number;
+}
+
+/**
+ * Experimental, explainable hypothesis score.
+ * `score` is NOT an emission source share and must never be labelled as such in the UI.
+ */
+export interface SourceHypothesis {
+  id: SourceId;
+  labelTr: string;
+  /** 0–1 relative plausibility score; null when confidence is "insufficient". */
+  score: number | null;
+  confidence: Confidence;
+  evidence: EvidenceItem[];
+  /** Other explanations that fit the same data. */
+  alternativesTr: string[];
+  /** Data that would raise or lower confidence. */
+  missingDataTr: string[];
+}
+
+export interface TemporalFeatures {
+  /** 24 values: mean per local hour per pollutant. */
+  hourlyProfile: Record<Pollutant, Array<number | null>>;
+  weekdayMean: Partial<Record<Pollutant, number | null>>;
+  weekendMean: Partial<Record<Pollutant, number | null>>;
+  /** Pearson correlation between pollutant and weather variable, null if undefined. */
+  correlations: Array<{
+    pollutant: Pollutant;
+    variable: keyof Omit<WeatherPoint, "time">;
+    r: number | null;
+    n: number;
+  }>;
+  dominantWindDirection: number | null;
+  sampleHours: number;
+}
+
+/** GET /api/analysis/sources */
+export interface SourceAnalysis {
+  contractVersion: typeof CONTRACT_VERSION;
+  generatedAt: ISODateTime;
+  /** Always shown with the chart. */
+  disclaimerTr: string;
+  /** True when the engine declined to conclude. */
+  insufficientData: boolean;
+  hypotheses: SourceHypothesis[];
+  features: TemporalFeatures;
+  quality: DataQuality;
+  provenance: Provenance[];
+}
+
+/* ───────────── Ekran 3 — Priorities ───────────── */
+
+export interface PriorityAction {
+  id: string;
+  titleTr: string;
+  relatedSource: SourceId;
+  horizon: "immediate" | "long_term";
+  /** Each 0–1; computed by the engine. */
+  evidenceStrength: number;
+  environmentalBenefitPotential: number;
+  urgency: number;
+  feasibility: number;
+  /** Weighted result, 0–1. Weights are documented in the engine. */
+  priorityScore: number;
+  rationaleTr: string;
+  /** Benefits are potential, never presented as achieved. */
+  benefitNoteTr: string;
+}
+
+/** GET /api/analysis/priorities */
+export interface PriorityList {
+  contractVersion: typeof CONTRACT_VERSION;
+  generatedAt: ISODateTime;
+  /** Sorted by priorityScore descending. */
+  actions: PriorityAction[];
+  insufficientData: boolean;
+  provenance: Provenance[];
+}
+
+/* ───────────── Ekran 4 — Health guidance ───────────── */
+
+export type RiskGroupId = "children" | "elderly" | "asthma" | "heart_disease";
+
+export interface HealthGuidanceItem {
+  group: RiskGroupId;
+  labelTr: string;
+  /** Per EAQI category: general, non-personalised advice. */
+  adviceByCategory: Record<EaqiCategoryId, string>;
+}
+
+/** GET /api/health-guidance — static, based on official guidance; not medical advice. */
+export interface HealthGuidance {
+  contractVersion: typeof CONTRACT_VERSION;
+  items: HealthGuidanceItem[];
+  /** Official guidance references (e.g. WHO, EEA, T.C. Sağlık Bakanlığı). */
+  references: Array<{ title: string; url: string }>;
+  disclaimerTr: string;
+}
+
+/* ───────────── Ekran 6 — Municipality report ───────────── */
+
+export interface ReportSection {
+  id:
+    | "current_status"
+    | "possible_sources"
+    | "evidence"
+    | "uncertainties"
+    | "priority_actions"
+    | "missing_data"
+    | "action_plan";
+  titleTr: string;
+  bodyTr: string;
+}
+
+/** POST /api/report — body: ReportRequest */
+export interface ReportRequest {
+  snapshot: AirQualitySnapshot;
+  sources: SourceAnalysis;
+  priorities: PriorityList;
+}
+
+export interface MunicipalReport {
+  contractVersion: typeof CONTRACT_VERSION;
+  generatedAt: ISODateTime;
+  sections: ReportSection[];
+  /** "gemini" when the LLM wrote it, "template" for the offline fallback. */
+  generator: "gemini" | "template";
+  /** Numbers in the text that were checked against the input; false => show warning. */
+  numbersVerified: boolean;
+  disclaimerTr: string;
+}
+
+/* ───────────── API envelope ───────────── */
+
+export interface ApiError {
+  code: "UPSTREAM_UNAVAILABLE" | "INVALID_DATA" | "INSUFFICIENT_DATA" | "INTERNAL";
+  messageTr: string;
+}
+
+/** Every endpoint returns this. `data` is null only when `error` is set. */
+export interface ApiResponse<T> {
+  ok: boolean;
+  data: T | null;
+  error: ApiError | null;
+  /** True when `data` was built from fallback data. */
+  usedFallback: boolean;
+}
