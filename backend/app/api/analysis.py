@@ -90,10 +90,10 @@ async def read_source_analysis(
     payı değildir.
     """
     try:
-        data = await service.get_source_analysis()
+        data, used_fallback = await service.get_source_analysis()
     except (OpenMeteoError, AnalysisEngineError) as exc:
         return _map_analysis_errors(exc)  # type: ignore[arg-type]
-    return AnalysisResponse(ok=True, data=data, used_fallback=False)
+    return AnalysisResponse(ok=True, data=data, used_fallback=used_fallback)
 
 
 @router.get("/api/analysis/priorities", response_model=AnalysisResponse)
@@ -107,10 +107,10 @@ async def read_priorities(
     yüzdesel iyileşme vaat edilmez.
     """
     try:
-        data = await service.get_priorities()
+        data, used_fallback = await service.get_priorities()
     except (OpenMeteoError, AnalysisEngineError) as exc:
         return _map_analysis_errors(exc)  # type: ignore[arg-type]
-    return AnalysisResponse(ok=True, data=data, used_fallback=False)
+    return AnalysisResponse(ok=True, data=data, used_fallback=used_fallback)
 
 
 @router.get("/api/report", response_model=AnalysisResponse)
@@ -124,7 +124,7 @@ async def read_municipality_report(
     kullanılır. Verinin Open-Meteo model verisi olduğu raporda belirtilir.
     """
     try:
-        data = await service.get_report()
+        data, used_fallback = await service.get_report()
     except (OpenMeteoError, AnalysisEngineError) as exc:
         return _map_analysis_errors(exc)  # type: ignore[arg-type]
-    return AnalysisResponse(ok=True, data=data, used_fallback=False)
+    return AnalysisResponse(ok=True, data=data, used_fallback=used_fallback)

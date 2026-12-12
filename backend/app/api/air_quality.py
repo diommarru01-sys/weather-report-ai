@@ -13,6 +13,13 @@ from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 
 from app.api.weather import get_weather_service
+from app.core.cache import (
+    format_age,
+    get_cached_air_current,
+    get_cached_air_forecast,
+    get_cached_air_history,
+    get_cached_weather_current,
+)
 from app.core.config import settings
 from app.models.air_quality import (
     AirHistoryData,
@@ -99,7 +106,7 @@ async def read_current_air_quality(
     ``provenance`` bölümündedir.
     """
     try:
-        data = await service.get_current()
+        air_result = await get_cached_air_current(service)
     except OpenMeteoTimeoutError:
         return _error_response(
             504, "UPSTREAM_UNAVAILABLE",
@@ -126,17 +133,45 @@ async def read_current_air_quality(
             "Hava kalitesi verisi şu anda alınamıyor.",
         )
 
-    # Meteoroloji verisi ekran 1'i zenginleştirir; alınamazsa boş liste
-    # kalır ve hava kalitesi yanıtı yine de döndürülür.
-    weather_points: list[CurrentWeatherPoint] = []
-    try:
-        weather = await weather_service.get_current()
-        weather_points = [weather.current]
-    except OpenMeteoError:
-        weather_points = []
-    data = data.model_copy(update={"weather": weather_points})
+    data = air_result.value
+    used_fallback = air_result.used_fallback
+    fallback_warnings: list[str] = []
+    if air_result.used_fallback:
+        fallback_warnings.append(
+            f"Hava kalitesi verisi yaklaşık {format_age(air_result.age_seconds)} "
+            "önce alındı; önbellekteki eski başarılı veri geçici olarak sunuluyor."
+        )
 
-    return AirQualityResponse(ok=True, data=data, used_fallback=False)
+    # Meteoroloji verisi ekran 1'i zenginleştirir; alınamazsa (ve eski
+    # başarılı veri yoksa) boş liste kalır ve hava kalitesi yanıtı yine de
+    # döndürülür.
+    weather_value = None
+    try:
+        weather_result = await get_cached_weather_current(weather_service)
+        weather_value = weather_result.value
+        if weather_result.used_fallback:
+            used_fallback = True
+            fallback_warnings.append(
+                f"Meteoroloji verisi yaklaşık {format_age(weather_result.age_seconds)} "
+                "önce alındı; önbellekteki eski başarılı veri geçici olarak sunuluyor."
+            )
+    except OpenMeteoError:
+        weather_value = None
+
+    if fallback_warnings:
+        data = data.model_copy(
+            update={
+                "quality": data.quality.model_copy(
+                    update={
+                        "warnings": list(data.quality.warnings) + fallback_warnings
+                    }
+                )
+            }
+        )
+    if weather_value is not None:
+        data = data.model_copy(update={"weather": [weather_value.current]})
+
+    return AirQualityResponse(ok=True, data=data, used_fallback=used_fallback)
 
 
 @router.get("/api/air/history", response_model=AirQualityResponse)
@@ -151,7 +186,7 @@ async def read_air_history(
     CAMS model analizidir, istasyon ölçümü değildir.
     """
     try:
-        data = await service.get_history(start_date, end_date)
+        result = await get_cached_air_history(service, start_date, end_date)
     except OpenMeteoDateRangeError as exc:
         return _error_response(
             400, "INVALID_DATA",
@@ -183,7 +218,23 @@ async def read_air_history(
             "Hava kalitesi verisi şu anda alınamıyor.",
         )
 
-    return AirQualityResponse(ok=True, data=data, used_fallback=False)
+    data = result.value
+    if result.used_fallback:
+        data = data.model_copy(
+            update={
+                "quality": data.quality.model_copy(
+                    update={
+                        "warnings": list(data.quality.warnings)
+                        + [
+                            f"Geçmiş verisi yaklaşık {format_age(result.age_seconds)} "
+                            "önce alındı; önbellekteki eski başarılı veri geçici "
+                            "olarak sunuluyor."
+                        ]
+                    }
+                )
+            }
+        )
+    return AirQualityResponse(ok=True, data=data, used_fallback=result.used_fallback)
 
 
 @router.get("/api/air/forecast", response_model=AirQualityResponse)
@@ -196,7 +247,7 @@ async def read_air_forecast(
     tahminidir, istasyon ölçümü değildir.
     """
     try:
-        forecast = await service.get_forecast()
+        result = await get_cached_air_forecast(service)
     except OpenMeteoTimeoutError:
         return _error_response(
             504, "UPSTREAM_UNAVAILABLE",
@@ -223,6 +274,22 @@ async def read_air_forecast(
             "Hava kalitesi verisi şu anda alınamıyor.",
         )
 
+    forecast_data = _build_forecast_data(result.value)
+    if result.used_fallback:
+        forecast_data = forecast_data.model_copy(
+            update={
+                "quality": forecast_data.quality.model_copy(
+                    update={
+                        "warnings": list(forecast_data.quality.warnings)
+                        + [
+                            f"Tahmin verisi yaklaşık {format_age(result.age_seconds)} "
+                            "önce alındı; önbellekteki eski başarılı veri geçici "
+                            "olarak sunuluyor."
+                        ]
+                    }
+                )
+            }
+        )
     return AirQualityResponse(
-        ok=True, data=_build_forecast_data(forecast), used_fallback=False
+        ok=True, data=forecast_data, used_fallback=result.used_fallback
     )

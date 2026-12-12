@@ -11,6 +11,7 @@ import httpx
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
+from app.core.cache import format_age, get_cached_weather_current
 from app.core.config import settings
 from app.models.air_quality import ApiError
 from app.models.weather import WeatherCurrentData, WeatherResponse
@@ -60,7 +61,7 @@ async def read_current_weather(
     ``provenance`` bölümündedir.
     """
     try:
-        data: WeatherCurrentData = await service.get_current()
+        result = await get_cached_weather_current(service)
     except OpenMeteoTimeoutError:
         return _error_response(
             504, "UPSTREAM_UNAVAILABLE",
@@ -87,4 +88,14 @@ async def read_current_weather(
             "Meteoroloji verisi şu anda alınamıyor.",
         )
 
-    return WeatherResponse(ok=True, data=data, used_fallback=False)
+    data = result.value
+    if result.used_fallback:
+        provenance = data.provenance[0].model_copy(
+            update={
+                "note": (data.provenance[0].note or "")
+                + f" Veri yaklaşık {format_age(result.age_seconds)} önce alındı; "
+                "önbellekteki eski başarılı veri geçici olarak sunuluyor."
+            }
+        )
+        data = data.model_copy(update={"provenance": [provenance]})
+    return WeatherResponse(ok=True, data=data, used_fallback=result.used_fallback)

@@ -25,5 +25,16 @@ class Settings:
         self.timezone = "Europe/Istanbul"
         self.request_timeout = float(os.getenv("OPEN_METEO_TIMEOUT_SECONDS", "10.0"))
 
+        # Önbellek TTL süreleri (saniye)
+        self.cache_ttl_air_current = int(os.getenv("CACHE_TTL_AIR_CURRENT", "600"))
+        self.cache_ttl_weather_current = int(os.getenv("CACHE_TTL_WEATHER_CURRENT", "600"))
+        self.cache_ttl_forecast = int(os.getenv("CACHE_TTL_FORECAST", "1800"))
+        self.cache_ttl_history = int(os.getenv("CACHE_TTL_HISTORY", "3600"))
+        self.cache_ttl_weather_hourly = int(os.getenv("CACHE_TTL_WEATHER_HOURLY", "1800"))
+        # Fallback (stale) pencereleri: güncel veri ve tahminler için en
+        # fazla 60 dk, geçmiş veri için en fazla 24 saat eski başarılı veri.
+        self.cache_fallback_current = int(os.getenv("CACHE_FALLBACK_CURRENT", "3600"))
+        self.cache_fallback_history = int(os.getenv("CACHE_FALLBACK_HISTORY", "86400"))
+
 
 settings = Settings()

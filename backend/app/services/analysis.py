@@ -34,6 +34,7 @@ except Exception as _exc:  # motor bulunamaz/yüklenemezse kontrollü hata
     karabuk_ai_engine = None  # type: ignore[assignment]
     _ENGINE_IMPORT_ERROR = _exc
 
+from app.core.cache import CacheResult, get_cached_air_current, get_cached_weather_hourly
 from app.models.air_quality import AirCurrentData
 from app.models.analysis import (
     CorrelationItem,
@@ -100,6 +101,12 @@ URGENCY_BY_STATUS = {
     "Kötü": 0.8,
     "Tehlikeli": 1.0,
 }
+
+# Önbellek fallback verisi kullanıldığında güven düzeyi bir kademe düşürülür.
+_CONFIDENCE_DOWNGRADE = {"high": "medium", "medium": "low"}
+STALE_ANALYSIS_WARNING = (
+    "Analiz, önbellekteki eski veriyle yapıldı; sonuçlar güncel olmayabilir."
+)
 
 
 class AnalysisEngineError(Exception):
@@ -190,10 +197,17 @@ class AirAnalysisService:
 
     async def _collect(
         self,
-    ) -> Tuple[AirCurrentData, List[CurrentWeatherPoint], list[dict[str, Any]]]:
-        air = await self._air_service.get_current()
-        weather = await self._weather_service.get_hourly()
-        return air, weather, self.build_engine_records(air, weather)
+    ) -> Tuple[CacheResult[AirCurrentData], CacheResult[List[CurrentWeatherPoint]], list[dict[str, Any]], bool]:
+        """Paylaşılan önbellekten hava kalitesi + meteoroloji verisini alır.
+
+        Diğer endpoint'lerle aynı önbellek girdilerini kullanır; böylece
+        analiz ve rapor endpoint'leri dış veriyi tekrar tekrar çekmez.
+        """
+        air_result = await get_cached_air_current(self._air_service)
+        weather_result = await get_cached_weather_hourly(self._weather_service)
+        records = self.build_engine_records(air_result.value, weather_result.value)
+        used_fallback = air_result.used_fallback or weather_result.used_fallback
+        return air_result, weather_result, records, used_fallback
 
     def _require_engine(self) -> None:
         if karabuk_ai_engine is None:
@@ -266,20 +280,26 @@ class AirAnalysisService:
 
     # ── Ekran 2: Kaynak analizi ───────────────────────────────────
 
-    async def get_source_analysis(self) -> SourceAnalysisData:
+    async def get_source_analysis(self) -> Tuple[SourceAnalysisData, bool]:
         self._require_engine()
-        air, weather, records = await self._collect()
+        air_result, weather_result, records, used_fallback = await self._collect()
+        air = air_result.value
+        weather = weather_result.value
         generated_at = _now_iso()
+        quality = self._quality_with_stale_warning(air, used_fallback)
 
         if not records:
-            return SourceAnalysisData(
-                generated_at=generated_at,
-                disclaimer_tr=DISCLAIMER_TR,
-                insufficient_data=True,
-                hypotheses=self._insufficient_hypotheses(),
-                features=self._build_features(air, weather, 0),
-                quality=air.quality,
-                provenance=self._provenance(),
+            return (
+                SourceAnalysisData(
+                    generated_at=generated_at,
+                    disclaimer_tr=DISCLAIMER_TR,
+                    insufficient_data=True,
+                    hypotheses=self._insufficient_hypotheses(),
+                    features=self._build_features(air, weather, 0),
+                    quality=quality,
+                    provenance=self._provenance(),
+                ),
+                used_fallback,
             )
 
         try:
@@ -321,29 +341,42 @@ class AirAnalysisService:
             )
         hypotheses.sort(key=lambda h: h.score if h.score is not None else -1, reverse=True)
 
-        return SourceAnalysisData(
-            generated_at=generated_at,
-            disclaimer_tr=DISCLAIMER_TR,
-            insufficient_data=False,
-            hypotheses=hypotheses,
-            features=self._build_features(air, weather, len(records)),
-            quality=air.quality,
-            provenance=self._provenance(),
+        # Eski (fallback) veriyle hesaplandıysa güven düzeyini abartma.
+        if used_fallback:
+            for hypothesis in hypotheses:
+                hypothesis.confidence = _CONFIDENCE_DOWNGRADE.get(
+                    hypothesis.confidence, hypothesis.confidence
+                )
+
+        return (
+            SourceAnalysisData(
+                generated_at=generated_at,
+                disclaimer_tr=DISCLAIMER_TR,
+                insufficient_data=False,
+                hypotheses=hypotheses,
+                features=self._build_features(air, weather, len(records)),
+                quality=quality,
+                provenance=self._provenance(),
+            ),
+            used_fallback,
         )
 
     # ── Ekran 3: Öncelikli müdahaleler ────────────────────────────
 
-    async def get_priorities(self) -> PriorityListData:
+    async def get_priorities(self) -> Tuple[PriorityListData, bool]:
         self._require_engine()
-        air, weather, records = await self._collect()
+        air_result, weather_result, records, used_fallback = await self._collect()
         generated_at = _now_iso()
 
         if not records:
-            return PriorityListData(
-                generated_at=generated_at,
-                actions=[],
-                insufficient_data=True,
-                provenance=self._provenance(),
+            return (
+                PriorityListData(
+                    generated_at=generated_at,
+                    actions=[],
+                    insufficient_data=True,
+                    provenance=self._provenance(),
+                ),
+                used_fallback,
             )
 
         try:
@@ -395,18 +428,22 @@ class AirAnalysisService:
             )
         actions.sort(key=lambda a: a.priority_score, reverse=True)
 
-        return PriorityListData(
-            generated_at=generated_at,
-            actions=actions,
-            insufficient_data=False,
-            provenance=self._provenance(),
+        return (
+            PriorityListData(
+                generated_at=generated_at,
+                actions=actions,
+                insufficient_data=False,
+                provenance=self._provenance(),
+            ),
+            used_fallback,
         )
 
     # ── Ekran 6: Belediye raporu ──────────────────────────────────
 
-    async def get_report(self) -> MunicipalReportData:
+    async def get_report(self) -> Tuple[MunicipalReportData, bool]:
         self._require_engine()
-        air, weather, records = await self._collect()
+        air_result, weather_result, records, used_fallback = await self._collect()
+        air = air_result.value
         generated_at = _now_iso()
 
         if not records:
@@ -433,12 +470,15 @@ class AirAnalysisService:
                     ),
                 ),
             ]
-            return MunicipalReportData(
-                generated_at=generated_at,
-                sections=sections,
-                generator="template",
-                numbers_verified=True,
-                disclaimer_tr=self._report_disclaimer_tr(),
+            return (
+                MunicipalReportData(
+                    generated_at=generated_at,
+                    sections=sections,
+                    generator="template",
+                    numbers_verified=True,
+                    disclaimer_tr=self._report_disclaimer_tr(),
+                ),
+                used_fallback,
             )
 
         try:
@@ -467,7 +507,9 @@ class AirAnalysisService:
                 id="current_status",
                 title_tr="Mevcut Durum",
                 body_tr=(
-                    f"Karabük'te hava kalitesi durumu: {status_label}. "
+                    (f"Dikkat: Bu rapor önbellekteki eski veriyle üretildi; "
+                     "güncel durumu yansıtmayabilir. " if used_fallback else "")
+                    + f"Karabük'te hava kalitesi durumu: {status_label}. "
                     f"Güncel değerler — PM2.5: {_fmt(current.pm2_5)} μg/m³, "
                     f"PM10: {_fmt(current.pm10)} μg/m³, "
                     f"NO₂: {_fmt(current.no2)} μg/m³, "
@@ -522,12 +564,24 @@ class AirAnalysisService:
             ),
         ]
 
-        return MunicipalReportData(
-            generated_at=generated_at,
-            sections=sections,
-            generator="gemini" if uses_gemini else "template",
-            numbers_verified=not uses_gemini,
-            disclaimer_tr=self._report_disclaimer_tr(),
+        return (
+            MunicipalReportData(
+                generated_at=generated_at,
+                sections=sections,
+                generator="gemini" if uses_gemini else "template",
+                numbers_verified=not uses_gemini,
+                disclaimer_tr=self._report_disclaimer_tr(),
+            ),
+            used_fallback,
+        )
+
+    @staticmethod
+    def _quality_with_stale_warning(air: AirCurrentData, used_fallback: bool):
+        """Fallback kullanıldıysa veri eskiliğini quality.warnings'a ekler."""
+        if not used_fallback:
+            return air.quality
+        return air.quality.model_copy(
+            update={"warnings": list(air.quality.warnings) + [STALE_ANALYSIS_WARNING]}
         )
 
     @staticmethod
