@@ -75,14 +75,21 @@ class OpenMeteoWeatherService:
         self,
         client: httpx.AsyncClient,
         base_url: Optional[str] = None,
+        latitude: Optional[float] = None,
+        longitude: Optional[float] = None,
+        location_name: str = "Karabük",
     ) -> None:
         self._client = client
         self._base_url = base_url or settings.open_meteo_forecast_url
+        # İlçe karşılaştırması için konum ve ad override edilebilir.
+        self._latitude = settings.karabuk_lat if latitude is None else latitude
+        self._longitude = settings.karabuk_lon if longitude is None else longitude
+        self._location_name = location_name
 
     def _build_params(self) -> dict[str, Any]:
         return {
-            "latitude": settings.karabuk_lat,
-            "longitude": settings.karabuk_lon,
+            "latitude": self._latitude,
+            "longitude": self._longitude,
             "current": ",".join(_FIELD_MAP),
             "timezone": settings.timezone,
         }
@@ -147,6 +154,60 @@ class OpenMeteoWeatherService:
                 "Open-Meteo yanıtında beklenmeyen alan yapısı"
             ) from exc
 
+    async def get_hourly_forecast(self, hours: int = 48) -> list[CurrentWeatherPoint]:
+        """Önümüzdeki N saat için saatlik meteoroloji tahmini (model verisi).
+
+        Dışarı çıkma saati önerilerinin ihtiyaç duyduğu tahmin serisini
+        sağlar; mevcut saatten başlar. Eksik değerler None olarak taşınır.
+        """
+        params: dict[str, Any] = {
+            "latitude": self._latitude,
+            "longitude": self._longitude,
+            "hourly": ",".join(_FIELD_MAP),
+            "timezone": settings.timezone,
+            "forecast_hours": hours,
+        }
+        raw = await self._fetch_raw(params)
+        try:
+            hourly_raw = raw.get("hourly")
+            if not isinstance(hourly_raw, dict):
+                raise OpenMeteoDataError("Yanıtta 'hourly' bölümü eksik")
+            times = hourly_raw.get("time")
+            if not isinstance(times, list) or not times:
+                raise OpenMeteoDataError("'hourly.time' eksik veya boş")
+            offset = utc_offset_seconds(raw)
+            columns: dict[str, Any] = {
+                name: hourly_raw.get(name) for name in _FIELD_MAP
+            }
+            points: list[CurrentWeatherPoint] = []
+            for index, timestamp in enumerate(times):
+                if len(points) >= hours:
+                    break
+                if not isinstance(timestamp, str):
+                    continue
+                point_kwargs: dict[str, Optional[float]] = {}
+                for om_name, model_name in _FIELD_MAP.items():
+                    values = columns[om_name]
+                    point_kwargs[model_name] = _to_float(
+                        values[index]
+                        if isinstance(values, list) and index < len(values)
+                        else None
+                    )
+                point_kwargs["pressure"] = None
+                point_kwargs["boundary_layer_height"] = None
+                points.append(
+                    CurrentWeatherPoint(
+                        time=iso_with_offset(timestamp, offset), **point_kwargs
+                    )
+                )
+            return points
+        except OpenMeteoDataError:
+            raise
+        except (KeyError, TypeError, ValueError) as exc:
+            raise OpenMeteoDataError(
+                "Open-Meteo yanıtında beklenmeyen alan yapısı"
+            ) from exc
+
     async def get_hourly(self, hours: int = 24) -> list[CurrentWeatherPoint]:
         """Son N saat için saatlik meteoroloji serisi (kronolojik, model verisi).
 
@@ -154,8 +215,8 @@ class OpenMeteoWeatherService:
         verisini sağlar. Eksik değerler None olarak taşınır.
         """
         params: dict[str, Any] = {
-            "latitude": settings.karabuk_lat,
-            "longitude": settings.karabuk_lon,
+            "latitude": self._latitude,
+            "longitude": self._longitude,
             "current": "temperature_2m",  # güncel saat kesiti için
             "hourly": ",".join(_FIELD_MAP),
             "timezone": settings.timezone,
@@ -238,10 +299,10 @@ class OpenMeteoWeatherService:
 
     def _build_location(self, raw: Mapping[str, Any]) -> LocationData:
         return LocationData(
-            name="Karabük",
+            name=self._location_name,
             coordinates=Coordinates(
-                lat=_to_float(raw.get("latitude")) or settings.karabuk_lat,
-                lon=_to_float(raw.get("longitude")) or settings.karabuk_lon,
+                lat=_to_float(raw.get("latitude")) or self._latitude,
+                lon=_to_float(raw.get("longitude")) or self._longitude,
                 elevation_m=_to_float(raw.get("elevation")),
             ),
         )

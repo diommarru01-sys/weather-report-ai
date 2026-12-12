@@ -171,3 +171,13 @@ async def get_cached_weather_hourly(service: Any) -> CacheResult[Any]:
         stale_seconds=settings.cache_fallback_current,
         fetch=service.get_hourly,
     )
+
+
+async def get_cached_weather_forecast(service: Any) -> CacheResult[Any]:
+    """Saatlik meteoroloji tahmini (TTL 30 dk, fallback 60 dk)."""
+    return await cache.get_or_fetch(
+        f"weather:forecast:{_location_key()}",
+        ttl_seconds=settings.cache_ttl_weather_hourly,
+        stale_seconds=settings.cache_fallback_current,
+        fetch=service.get_hourly_forecast,
+    )

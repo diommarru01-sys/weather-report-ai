@@ -3,6 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.air_quality import router as air_quality_router
 from app.api.analysis import router as analysis_router
+from app.api.lifestyle import router as lifestyle_router
+from app.api.regions import router as regions_router
 from app.api.weather import router as weather_router
 
 app = FastAPI(
@@ -29,6 +31,8 @@ app.add_middleware(
 app.include_router(air_quality_router)
 app.include_router(weather_router)
 app.include_router(analysis_router)
+app.include_router(lifestyle_router)
+app.include_router(regions_router)
 
 
 @app.get("/api/health", tags=["health"])

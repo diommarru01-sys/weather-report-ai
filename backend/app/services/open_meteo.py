@@ -126,15 +126,22 @@ class OpenMeteoAirQualityService:
         self,
         client: httpx.AsyncClient,
         base_url: Optional[str] = None,
+        latitude: Optional[float] = None,
+        longitude: Optional[float] = None,
+        location_name: str = "Karabük",
     ) -> None:
         self._client = client
         self._base_url = base_url or settings.open_meteo_base_url
+        # İlçe karşılaştırması için konum ve ad override edilebilir.
+        self._latitude = settings.karabuk_lat if latitude is None else latitude
+        self._longitude = settings.karabuk_lon if longitude is None else longitude
+        self._location_name = location_name
 
     def _build_params(self) -> dict[str, Any]:
         fields = ",".join(_FIELD_MAP)
         return {
-            "latitude": settings.karabuk_lat,
-            "longitude": settings.karabuk_lon,
+            "latitude": self._latitude,
+            "longitude": self._longitude,
             "current": fields,
             "hourly": fields,
             "timezone": settings.timezone,
@@ -221,8 +228,8 @@ class OpenMeteoAirQualityService:
             raise OpenMeteoDateRangeError("end_date gelecekte olamaz")
 
         params: dict[str, Any] = {
-            "latitude": settings.karabuk_lat,
-            "longitude": settings.karabuk_lon,
+            "latitude": self._latitude,
+            "longitude": self._longitude,
             "hourly": ",".join(_FIELD_MAP),
             "timezone": settings.timezone,
             "start_date": start.isoformat(),
@@ -277,8 +284,8 @@ class OpenMeteoAirQualityService:
         alanlarında taşınır.
         """
         params: dict[str, Any] = {
-            "latitude": settings.karabuk_lat,
-            "longitude": settings.karabuk_lon,
+            "latitude": self._latitude,
+            "longitude": self._longitude,
             "hourly": ",".join(_FIELD_MAP),
             "timezone": settings.timezone,
             "forecast_hours": FORECAST_HOURS,
@@ -390,10 +397,10 @@ class OpenMeteoAirQualityService:
 
     def _build_location(self, raw: Mapping[str, Any]) -> LocationData:
         return LocationData(
-            name="Karabük",
+            name=self._location_name,
             coordinates=Coordinates(
-                lat=_to_float(raw.get("latitude"))[0] or settings.karabuk_lat,
-                lon=_to_float(raw.get("longitude"))[0] or settings.karabuk_lon,
+                lat=_to_float(raw.get("latitude"))[0] or self._latitude,
+                lon=_to_float(raw.get("longitude"))[0] or self._longitude,
                 elevation_m=_to_float(raw.get("elevation"))[0],
             ),
         )
