@@ -1,0 +1,44 @@
+{
+  "_note": "SYNTHETIC EXAMPLE for UI development only. Values are invented, not measurements or model output. Must never be shown as real data; the UI must display it as fallback/sample.",
+  "ok": true,
+  "usedFallback": true,
+  "error": null,
+  "data": {
+    "contractVersion": "0.1.0",
+    "location": { "name": "Karabük", "coordinates": { "lat": 41.2, "lon": 32.62 } },
+    "aqiStandard": "EU_AQI",
+    "units": {
+      "pm2_5": "μg/m³", "pm10": "μg/m³", "no2": "μg/m³", "so2": "μg/m³", "co": "μg/m³", "o3": "μg/m³",
+      "temperature": "°C", "windSpeed": "km/h", "windDirection": "°", "humidity": "%",
+      "pressure": "hPa", "boundaryLayerHeight": "m", "precipitation": "mm"
+    },
+    "current": { "time": "2026-01-15T08:00:00+03:00", "pm2_5": 22.0, "pm10": 35.0, "no2": 28.0, "so2": 6.0, "co": 310.0, "o3": null, "eaqi": 45 },
+    "currentCategory": "moderate",
+    "last24h": [
+      { "time": "2026-01-15T07:00:00+03:00", "pm2_5": 20.0, "pm10": 33.0, "no2": 25.0, "so2": 5.0, "co": 290.0, "o3": null, "eaqi": 42 },
+      { "time": "2026-01-15T08:00:00+03:00", "pm2_5": 22.0, "pm10": 35.0, "no2": 28.0, "so2": 6.0, "co": 310.0, "o3": null, "eaqi": 45 }
+    ],
+    "weather": [
+      { "time": "2026-01-15T08:00:00+03:00", "temperature": 1.5, "windSpeed": 6.0, "windDirection": 250, "humidity": 82, "pressure": 1018, "boundaryLayerHeight": 180, "precipitation": 0 }
+    ],
+    "stations": [
+      {
+        "id": "grid-karabuk",
+        "name": "Open-Meteo model grid point (not a station)",
+        "coordinates": { "lat": 41.2, "lon": 32.62 },
+        "kind": "model_grid",
+        "pollutants": ["pm2_5", "pm10", "no2", "so2", "co", "o3"],
+        "latest": null,
+        "provenance": { "origin": "fallback", "source": "Synthetic sample", "fetchedAt": "2026-01-15T08:05:00+03:00" }
+      }
+    ],
+    "quality": {
+      "completeness": 0.83, "expectedPoints": 12, "presentPoints": 10,
+      "missing": ["o3"], "invalidValuesDropped": 0,
+      "warnings": ["Ozone not available in this sample."]
+    },
+    "provenance": [
+      { "origin": "fallback", "source": "Synthetic sample", "fetchedAt": "2026-01-15T08:05:00+03:00", "note": "Invented values for UI development; not real data." }
+    ]
+  }
+}
