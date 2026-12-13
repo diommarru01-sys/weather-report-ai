@@ -1,14 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import type { LifestyleCurrent, OutdoorActivity } from "@/lib/contracts";
+import type { LifestyleCurrent, OutdoorActivity, Pollutant } from "@/lib/contracts";
 import { API_MODE } from "../api/client";
 import { normalizeLifestyle } from "../api/normalize";
 import { useLiveApi } from "../useLiveApi";
 import { Alert, Badge, Button, Card, Chip } from "../ui";
 import { conflictsWithEea, RATING_STYLE } from "../outdoorRating";
 import { EEA_ADVICE } from "../healthEea";
-import { POLLUTANT_INFO, INFO_SOURCES } from "../pollutantInfo";
+import { PollutantInfoBody } from "../PollutantInfo";
 import {
   FIELDS, PRESETS, analyzeScenario, applyPreset, buildInput, resetSimulation, runLocal, setActivity, setField, useSimulation,
   type Baseline, type FieldDef, type NumKey,
@@ -22,7 +22,7 @@ const v = (x: number | null | undefined, unit: string) => (x == null ? "—" : `
 
 function Field({ f, value, baseValue, onChange }: { f: FieldDef; value: string; baseValue: number | null; onChange: (s: string) => void }) {
   const [info, setInfo] = useState(false);
-  const pol = f.group === "pollutant" ? POLLUTANT_INFO[f.key as keyof typeof POLLUTANT_INFO] : null;
+  const pol = f.group === "pollutant";
   const num = Number(value.replace(",", "."));
   const sliderVal = value !== "" && Number.isFinite(num) ? Math.min(Math.max(num, f.min), f.sliderMax) : (baseValue != null ? Math.min(baseValue, f.sliderMax) : f.min);
   const id = `sim-${f.key}`;
@@ -43,15 +43,7 @@ function Field({ f, value, baseValue, onChange }: { f: FieldDef; value: string; 
       <p className="mt-1 text-[11px] text-fg-mute">Aralık {f.min}…{f.max} {f.unit}{baseValue != null ? ` · canlı model: ${Math.round(baseValue * 10) / 10}` : ""}{f.local ? "" : " · yalnızca yapay zekâ analizine gider"}</p>
       {pol && info && (
         <div id={`${id}-info`} className="mt-2 space-y-1.5 rounded-lg border border-neon/30 bg-ink-900/70 p-3 text-xs leading-relaxed text-fg-soft">
-          <p><strong className="text-fg">Nedir?</strong> {pol.whatTr}</p>
-          <p><strong className="text-fg">Olası kaynaklar:</strong> {pol.sourcesTr}</p>
-          <p><strong className="text-fg">Sağlık etkisi:</strong> {pol.healthTr}</p>
-          <p><strong className="text-fg">Hassas gruplar:</strong> {pol.sensitiveTr}</p>
-          {pol.noteTr && <p className="text-amber-signal">{pol.noteTr}</p>}
-          <p className="text-fg-mute">
-            Genel bilgilendirmedir, tıbbi tavsiye değildir. Kaynaklar:{" "}
-            {INFO_SOURCES.map((s, i) => (<span key={s.url}>{i > 0 && " · "}<a href={s.url} target="_blank" rel="noreferrer" className="text-neon underline">{s.label}</a></span>))}
-          </p>
+          <PollutantInfoBody id={f.key as Pollutant} />
         </div>
       )}
     </div>

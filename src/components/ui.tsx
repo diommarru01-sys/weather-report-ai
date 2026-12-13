@@ -93,8 +93,11 @@ export function MetricCard({
   unit,
   accent,
   sub,
+  reserveRight = false,
 }: {
-  label: string;
+  label: ReactNode;
+  /** Leave room in the top-right corner (e.g. for an ⓘ button). */
+  reserveRight?: boolean;
   value: ReactNode;
   unit?: string;
   accent?: string;
@@ -103,7 +106,7 @@ export function MetricCard({
   return (
     <div className="print-card relative overflow-hidden rounded-xl border border-line bg-ink-800/70 p-4">
       <span className="absolute inset-x-0 top-0 h-0.5" style={{ background: accent ?? "#22d3ee" }} aria-hidden />
-      <p className="text-xs font-medium uppercase tracking-wider text-fg-mute">{label}</p>
+      <p className={`text-xs font-medium uppercase tracking-wider text-fg-mute ${reserveRight ? "pr-8" : ""}`}>{label}</p>
       <p className="mt-1 text-3xl font-bold tabular-nums text-fg">{value}</p>
       {unit && <p className="text-xs text-fg-mute">{unit}</p>}
       {sub && <div className="mt-1 text-xs text-fg-soft">{sub}</div>}

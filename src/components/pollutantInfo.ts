@@ -73,3 +73,9 @@ export const POLLUTANT_NAMES: Record<Pollutant, string> = {
 
 /** Always show the micro sign form "µg/m³" (the backend sends the Greek-mu form "μg/m³"). */
 export const displayUnit = (u: string | undefined): string => (u ?? "µg/m³").replace(/μ/g, "µ");
+
+/** Splits "Azot dioksit (NO₂)" into the Turkish name (primary) and the scientific symbol (secondary). */
+export function pollutantTitle(id: Pollutant): { name: string; symbol: string } {
+  const m = /^(.*) \((.*)\)$/.exec(POLLUTANT_NAMES[id]);
+  return { name: m ? m[1] : POLLUTANT_NAMES[id], symbol: m ? m[2] : "" };
+}
