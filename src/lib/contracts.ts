@@ -502,15 +502,33 @@ export interface AirHistory {
  * yoksa arayüz "bağlı değil" der ve sahte sonuç üretmez. Ayrıntı: docs/simulation-analyze-contract.md
  * ═════════════════════════════════════════════════════════════════════════ */
 
-/** Kullanıcının senaryo girdileri. `null` = değiştirilmedi (canlı değer kullanılır). */
+/**
+ * Kullanıcının 13 manuel senaryo girdisi + etkinlik türü (POST /api/simulation/analyze).
+ * Alan adları mevcut sözleşmeyle aynıdır: hava durumu → WeatherPoint (temperature, humidity,
+ * windSpeed, windDirection, precipitation), kirleticiler → AirPoint (pm2_5, pm10, no2, so2, co, o3),
+ * katsayılar → SimulationRequest (trafficFactor, industryFactor).
+ * Anahtarların HEPSİ her istekte bulunur; `null` = kullanıcı değiştirmedi (canlı değer kullanılır).
+ * NOT: /api/simulation (SimulationRequest) yalnızca temperature/windSpeed/precipitation kabul eder;
+ * bu tip ondan AYRIDIR.
+ */
 export interface SimulationInput {
+  // meteoroloji
   temperature: number | null; // °C, −60..60
+  humidity: number | null; // %, 0..100
   windSpeed: number | null; // km/sa, 0..200
+  windDirection: number | null; // ° (rüzgârın GELDİĞİ yön), 0..360
   precipitation: number | null; // mm, 0..500
-  activity: OutdoorActivity;
-  /** Kullanıcı varsayımı 0..10; ölçüm/tahmin DEĞİL. Yerel simülasyon hesaplamaz. */
+  // kirleticiler (µg/m³) — kullanıcı varsayımı; ölçüm/tahmin DEĞİL
+  pm2_5: number | null; // 0..1000
+  pm10: number | null; // 0..2000
+  no2: number | null; // 0..2000
+  so2: number | null; // 0..2000
+  co: number | null; // 0..50000
+  o3: number | null; // 0..1000
+  // kullanıcı varsayımı (0..10); ölçüm/tahmin DEĞİL, kirliliği hesaplamaz
   trafficFactor: number | null;
   industryFactor: number | null;
+  activity: OutdoorActivity; // zorunlu
 }
 
 export interface SimulationAnalysisRequest {
@@ -521,10 +539,13 @@ export interface SimulationAnalysisRequest {
   baseline: {
     dataTime: ISODateTime | null;
     weather: HourWeatherCompact | null;
+    humidity: number | null;
+    /** Canlı model kirletici değerleri (µg/m³); yoksa null. */
+    pollutants: Record<Pollutant, number | null> | null;
     eaqi: number | null;
     eaqiCategoryId: EaqiCategoryId | null;
   };
-  /** Backend'in /api/simulation ile hesapladığı deterministik sonuç (varsa). */
+  /** Backend'in /api/simulation ile hesapladığı deterministik sonuç (varsa; yalnızca 3 hava alanını yansıtır). */
   localResult: SimulationResult | null;
 }
 

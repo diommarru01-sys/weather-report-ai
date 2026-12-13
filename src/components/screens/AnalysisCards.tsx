@@ -2,6 +2,30 @@
 
 import { Alert, Badge, Card } from "../ui";
 import { useSimulation } from "../simulationStore";
+import type { SimulationAnalysisRequest, SimulationAnalysisResponse } from "@/lib/contracts";
+
+const nums = (x: unknown, out: Set<number> = new Set()): Set<number> => {
+  if (typeof x === "number") out.add(x);
+  else if (x && typeof x === "object") Object.values(x).forEach((y) => nums(y, out));
+  return out;
+};
+
+/**
+ * Frontend safety net (does not replace backend verification): flags AQI values, concentrations,
+ * percentages or "emisyon payı" wording whose numbers are not in the request the user sent.
+ * The contract forbids GPT from producing unverified AQI, emission shares or future concentrations.
+ */
+export function unverifiedClaims(d: SimulationAnalysisResponse, req: SimulationAnalysisRequest | undefined): string[] {
+  const allowed = nums(req ?? {});
+  const texts = [d.summaryTr, ...d.impacts.map((i) => i.textTr), ...d.assumptionsTr, ...d.uncertaintiesTr, ...d.recommendationsTr];
+  const found = new Set<string>();
+  for (const t of texts) {
+    if (/emisyon\s+pay/i.test(t)) found.add("“emisyon payı” ifadesi");
+    for (const m of t.matchAll(/(\d+(?:[.,]\d+)?)\s*(µg|μg|%|mg\/m)/gi)) if (!allowed.has(Number(m[1].replace(",", ".")))) found.add(`${m[1]} ${m[2]}`);
+    for (const m of t.matchAll(/(?:E?AQI|hava kalitesi indeksi)[^\d\n]{0,12}(\d+(?:[.,]\d+)?)/gi)) if (!allowed.has(Number(m[1].replace(",", ".")))) found.add(`AQI ${m[1]}`);
+  }
+  return [...found];
+}
 
 const TOPIC: Record<string, string> = { clothing: "Kıyafet", outdoor: "Açık hava", air_quality: "Hava kalitesi", health: "Sağlık", other: "Diğer" };
 const CONF: Record<string, string> = { insufficient: "yetersiz", low: "düşük", medium: "orta", high: "yüksek" };
@@ -20,6 +44,7 @@ export function AnalysisCards() {
     return <Alert tone={analysis.unavailable ? "amber" : "red"} role={analysis.unavailable ? "status" : "alert"} title={analysis.unavailable ? "Yapay zekâ analizi henüz bağlı değil." : "Analiz alınamadı."}>{analysis.error}</Alert>;
 
   const d = analysis.data!;
+  const claims = unverifiedClaims(d, analysis.req);
   const list = (title: string, items: string[]) =>
     items.length > 0 && (
       <Card>
@@ -34,6 +59,11 @@ export function AnalysisCards() {
         <Badge tone="neutral">{d.generator.provider} · {d.generator.model}</Badge>
         <Badge tone={d.numbersVerified ? "green" : "amber"}>{d.numbersVerified ? "sayılar doğrulandı" : "sayılar doğrulanamadı"}</Badge>
       </div>
+      {claims.length > 0 && (
+        <Alert tone="red" role="alert" title="Doğrulanamayan sayısal ifade olabilir.">
+          Metinde gönderilen girdilerde bulunmayan değerler var ({claims.join(", ")}). Yapay zekâ doğrulanmamış AQI, emisyon payı veya gelecek konsantrasyonu üretmemelidir; bu değerlere güvenmeyin.
+        </Alert>
+      )}
       {!d.numbersVerified && <Alert tone="amber" role="status">Metindeki sayılar girdiyle doğrulanamadı; değerleri kontrol edin.</Alert>}
       {analysis.usedFallback && <Alert tone="amber" role="status">Temel veri önbellekteki eski kayıttan geldi.</Alert>}
       <Card glow><p className="text-sm leading-relaxed text-fg">{d.summaryTr}</p></Card>
