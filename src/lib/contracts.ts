@@ -465,6 +465,17 @@ export interface SimulationRequest {
   precipitation?: number; // 0..500 mm
   trafficFactor?: number; // 0..10 — backend yalnızca kaydeder, hesaplamaz (arayüzde kullanılmaz)
   industryFactor?: number; // 0..10 — idem
+  /**
+   * ÖNERİLEN (backend'de YOK; bugünkü backend `extra="forbid"` ile 422 verir): manuel kirletici konsantrasyonları, µg/m³.
+   * Yalnızca senaryo AQI'si hesaplatmak için; frontend bunları SADECE kullanıcı bir kirleticiyi değiştirdiyse gönderir,
+   * 422 gelirse bunlarsız yeniden dener. Ayrıntı: docs/scenario-aqi-method.md
+   */
+  pm2_5?: number;
+  pm10?: number;
+  no2?: number;
+  so2?: number;
+  co?: number;
+  o3?: number;
 }
 
 export interface SimulationResult {
@@ -481,6 +492,14 @@ export interface SimulationResult {
   pollutionScenario: null;
   pollutionScenarioNoteTr: string;
   provenance: Provenance[];
+  /**
+   * ÖNERİLEN (backend'de YOK): backend'in hesapladığı DOĞRULANMIŞ senaryo EU AQI'sı. Yoksa/null ise arayüz
+   * "Senaryo AQI'si bekleniyor" der; canlı AQI senaryo sonucu gibi gösterilmez. GPT bu değeri HESAPLAMAZ.
+   */
+  scenarioEaqi?: number | null;
+  scenarioEaqiCategoryId?: EaqiCategoryId | null;
+  scenarioEaqiMethodTr?: string;
+  scenarioEaqiNotesTr?: string[];
 }
 
 /** GET /api/air/history?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD */

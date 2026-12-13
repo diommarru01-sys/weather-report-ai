@@ -1,16 +1,19 @@
 "use client";
 
 import { useState } from "react";
-import type { OutdoorActivity, Pollutant } from "@/lib/contracts";
+import type { OutdoorActivity, Pollutant, RegionData } from "@/lib/contracts";
 import { API_MODE } from "../api/client";
 import { DISTRICTS, useRegions } from "../regions";
+import { POLLUTANT_NAMES } from "../pollutantInfo";
+import { scenarioView } from "../scenario";
+import { textOn } from "../eaqi";
 import { DistrictMapPanel } from "./DistrictMapPanel";
 import { Alert, Badge, Button, Card, Chip } from "../ui";
 import { conflictsWithEea, RATING_STYLE } from "../outdoorRating";
 import { EEA_ADVICE } from "../healthEea";
 import { PollutantInfoBody } from "../PollutantInfo";
 import {
-  FIELDS, PRESETS, analyzeScenario, applyPreset, buildInput, resetSimulation, runLocal, selectDistrict, setActivity, setField, useSimulation,
+  FIELDS, POLLUTANT_KEYS, PRESETS, analyzeScenario, applyPreset, buildInput, resetSimulation, runLocal, selectDistrict, setActivity, setField, useSimulation,
   type Baseline, type DistrictRef, type FieldDef, type NumKey,
 } from "../simulationStore";
 import { AnalysisCards } from "./AnalysisCards";
@@ -19,6 +22,15 @@ const ACTIVITIES: Array<{ id: OutdoorActivity; label: string }> = [
   { id: "default", label: "Günlük kullanım" }, { id: "walking", label: "Yürüyüş" }, { id: "running", label: "Koşu" }, { id: "cycling", label: "Bisiklet" },
 ];
 const v = (x: number | null | undefined, unit: string) => (x == null ? "—" : `${Math.round(x * 10) / 10} ${unit}`);
+
+function baseOf(region: RegionData | undefined): Partial<Record<NumKey, number | null>> {
+  const rw = region?.weather ?? null;
+  const rc = region?.dataAvailable ? region.current : null;
+  return {
+    temperature: rw?.temperature ?? null, humidity: null, windSpeed: rw?.windSpeed ?? null, windDirection: rw?.windDirection ?? null, precipitation: rw?.precipitation ?? null,
+    pm2_5: rc?.pm2_5 ?? null, pm10: rc?.pm10 ?? null, no2: rc?.no2 ?? null, so2: rc?.so2 ?? null, co: rc?.co ?? null, o3: rc?.o3 ?? null,
+  };
+}
 
 function Field({ f, value, baseValue, onChange }: { f: FieldDef; value: string; baseValue: number | null; onChange: (s: string) => void }) {
   const [info, setInfo] = useState(false);
@@ -40,7 +52,7 @@ function Field({ f, value, baseValue, onChange }: { f: FieldDef; value: string; 
         <input id={id} type="number" inputMode="decimal" min={f.min} max={f.max} step={f.step} value={value} onChange={(e) => onChange(e.target.value)}
           className="w-24 rounded-lg bg-ink-800 px-2 py-1.5 text-sm text-fg ring-1 ring-line focus:outline-none focus:ring-neon" />
       </div>
-      <p className="mt-1 text-[11px] text-fg-mute">Aralık {f.min}…{f.max} {f.unit}{baseValue != null ? ` · canlı model: ${Math.round(baseValue * 10) / 10}` : ""}{f.local ? "" : " · yalnızca yapay zekâ analizine gider"}</p>
+      <p className="mt-1 text-[11px] text-fg-mute">Aralık {f.min}…{f.max} {f.unit}{baseValue != null ? ` · canlı model: ${Math.round(baseValue * 10) / 10}` : ""}{f.local || f.group === "pollutant" ? "" : " · yalnızca yapay zekâ analizine gider"}</p>
       {pol && info && (
         <div id={`${id}-info`} className="mt-2 space-y-1.5 rounded-lg border border-neon/30 bg-ink-900/70 p-3 text-xs leading-relaxed text-fg-soft">
           <PollutantInfoBody id={f.key as Pollutant} />
@@ -54,18 +66,15 @@ function Field({ f, value, baseValue, onChange }: { f: FieldDef; value: string; 
 export function SimulationPanel() {
   const [open, setOpen] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
-  const { selected, d: sim, modified } = useSimulation();
+  const { selected, d: sim, modified, all } = useSimulation();
   const reg = useRegions();
   const region = reg.byId[selected];
   const district = DISTRICTS.find((x) => x.id === selected)!;
 
   // Baseline = THIS district's live model values (regions/compare). Humidity is not provided per district.
-  const rw = region?.weather ?? null;
+  const baseVal = baseOf(region);
   const rc = region?.dataAvailable ? region.current : null;
-  const baseVal: Partial<Record<NumKey, number | null>> = {
-    temperature: rw?.temperature ?? null, humidity: null, windSpeed: rw?.windSpeed ?? null, windDirection: rw?.windDirection ?? null, precipitation: rw?.precipitation ?? null,
-    pm2_5: rc?.pm2_5 ?? null, pm10: rc?.pm10 ?? null, no2: rc?.no2 ?? null, so2: rc?.so2 ?? null, co: rc?.co ?? null, o3: rc?.o3 ?? null,
-  };
+  const rw = region?.weather ?? null;
   const shown = (k: NumKey) => sim.raw[k] ?? (baseVal[k] != null ? String(baseVal[k]) : "");
   const baseline: Baseline = {
     dataTime: rc?.time ?? null,
@@ -86,6 +95,18 @@ export function SimulationPanel() {
     setFormErr(error);
     return error ? null : input;
   };
+  // Per-district scenario overlay for the map (only districts whose pollutants were changed get an entry).
+  const scenarioMap: Record<string, { state: "ready"; eaqi: number; color: string } | { state: "pending" }> = {};
+  for (const dd of DISTRICTS) {
+    const st = all[dd.id];
+    if (!st) continue;
+    const bi = buildInput(st, baseOf(reg.byId[dd.id]));
+    if (bi.error) continue;
+    const v = scenarioView(st, bi.input);
+    if (v) scenarioMap[dd.id] = v.state === "ready" ? { state: "ready", eaqi: v.eaqi, color: v.color } : { state: "pending" };
+  }
+  const curInput = buildInput(sim, baseVal);
+  const view = curInput.error ? null : scenarioView(sim, curInput.input);
   const res = sim.local.data;
   const busy = sim.local.status === "loading";
   const err = formErr ?? sim.local.error;
@@ -116,13 +137,48 @@ export function SimulationPanel() {
           ) : (
             <>
               <Alert tone="violet" role="note" title="Bu bir simülasyondur.">
-                Girdiğiniz değerler varsayımdır; gerçek ölçüm veya gerçek tahmin değildir. Kirletici, trafik ve sanayi değerleri yalnızca yapay zekâ analizine bağlam olarak gönderilir; kirlilik tahmini üretmez.
+                Girdiğiniz değerler varsayımdır; gerçek ölçüm veya gerçek tahmin değildir. Kirleticiler, backend senaryo AQI&apos;sı hesaplayabilirse ilçe rengini belirler; trafik ve sanayi varsayımları yalnızca yapay zekâ analizine bağlam olarak gönderilir. Yapay zekâ AQI hesaplamaz, yalnızca senaryoyu yorumlar; kirlilik tahmini üretilmez.
               </Alert>
 
-              <DistrictMapPanel mode="simulation" selectedId={selected} onSelect={(id) => { setFormErr(null); selectDistrict(id); }} modifiedIds={modified} heightClass="h-72 sm:h-96" />
+              <DistrictMapPanel mode="simulation" selectedId={selected} onSelect={(id) => { setFormErr(null); selectDistrict(id); }} modifiedIds={modified} scenario={scenarioMap} heightClass="h-[26rem] sm:h-[34rem]" fitPadding={28} />
               <p className="rounded-lg bg-ink-800/70 px-3 py-2 text-sm text-fg ring-1 ring-neon/30" role="status">
                 Hedef ilçe: <strong>{district.nameTr}</strong> <span className="text-xs text-fg-mute">— aşağıdaki değerler, senaryolar ve analiz yalnızca bu ilçeye aittir; diğer ilçelerin girdilerini ve canlı verilerini değiştirmez.</span>
               </p>
+
+              <section aria-label="Senaryo özeti" className="space-y-2 rounded-xl border border-line bg-ink-800/40 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="text-sm font-semibold text-fg">{district.nameTr} — simülasyonda belirlenen kirletici değerleri</h3>
+                  <Badge tone={modified.has(selected) ? "violet" : "cyan"}>{modified.has(selected) ? "senaryo girdisi (varsayım)" : "değiştirilmedi: canlı model değerleri"}</Badge>
+                </div>
+                <dl className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {POLLUTANT_KEYS.map((k) => {
+                    const changed = curInput.input[k] != null;
+                    const live = baseVal[k];
+                    return (
+                      <div key={k} className="rounded-lg bg-ink-800/70 p-2 ring-1 ring-line">
+                        <dt className="text-xs text-fg-mute">{POLLUTANT_NAMES[k]}</dt>
+                        <dd className="font-bold tabular-nums">
+                          {shown(k) === "" ? <span className="text-sm font-semibold text-fg-mute">Veri mevcut değil</span> : <>{shown(k)} <span className="text-xs font-normal text-fg-mute">µg/m³</span></>}
+                          {changed && <span className="ml-1 text-[11px] font-semibold text-violet-signal">değiştirildi{live != null ? ` (canlı: ${live})` : ""}</span>}
+                        </dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+                {view?.state === "ready" && (
+                  <p className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="rounded-full px-3 py-0.5 font-bold" style={{ background: view.color, color: textOn(view.color) }}>Senaryo EU AQI {Math.round(view.eaqi)} · {view.labelTr}</span>
+                    <span className="text-xs text-fg-mute">backend hesabı; ölçüm veya tahmin değil{res?.scenarioEaqiMethodTr ? ` — ${res.scenarioEaqiMethodTr}` : ""}</span>
+                  </p>
+                )}
+                {view?.state === "pending" && (
+                  <Alert tone="violet" role="status" title="Senaryo AQI'si bekleniyor.">
+                    {{ not_run: "Sonuç için “Simüle et”e basın.", no_result: "Backend bu istek için senaryo AQI'si döndürmedi.", unsupported: "Backend henüz manuel kirletici girdisinden senaryo AQI'si hesaplamıyor (istek reddedildi).", invalid: "Backend'in döndürdüğü AQI değeri kategorisiyle tutarsız; gösterilmedi." }[view.reason]} Canlı AQI senaryo sonucu olarak gösterilmez.
+                  </Alert>
+                )}
+                {view === null && <p className="text-xs text-fg-mute">Kirletici değiştirilmedi: bu ilçenin AQI&apos;si canlı model değerinde kalır.</p>}
+                {res?.scenarioEaqiNotesTr && res.scenarioEaqiNotesTr.length > 0 && <ul className="list-disc pl-5 text-xs text-fg-mute">{res.scenarioEaqiNotesTr.map((n, i) => (<li key={i}>{n}</li>))}</ul>}
+              </section>
 
               <div>
                 <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-neon">Hazır senaryolar (varsayımsal)</p>
@@ -136,9 +192,9 @@ export function SimulationPanel() {
 
               {reg.available && !reg.loading && !rc && <p className="text-xs text-amber-signal">{district.nameTr} için güncel hava/hava kalitesi verisi yok; başlangıç değerleri boş. Yalnızca girdiğiniz alanlar gönderilir.</p>}
               <p className="text-xs text-fg-mute">Başlangıç değerleri {district.nameTr} için canlı model verisidir (nem bilgisi ilçe bazında sağlanmaz).</p>
-              <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); const i = prepared(); if (i) void runLocal(selected, i, { temperature: baseVal.temperature, windSpeed: baseVal.windSpeed, precipitation: baseVal.precipitation }); }}>
+              <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); const i = prepared(); if (i) void runLocal(selected, i, { temperature: baseVal.temperature, windSpeed: baseVal.windSpeed, precipitation: baseVal.precipitation }, { pm2_5: baseVal.pm2_5, pm10: baseVal.pm10, no2: baseVal.no2, so2: baseVal.so2, co: baseVal.co, o3: baseVal.o3 }); }}>
                 <fieldset className="space-y-2"><legend className="mb-1 text-xs font-semibold uppercase tracking-widest text-neon">Meteoroloji</legend><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{group("weather")}</div></fieldset>
-                <fieldset className="space-y-2"><legend className="mb-1 text-xs font-semibold uppercase tracking-widest text-neon">Kirleticiler (µg/m³, varsayım)</legend><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{group("pollutant")}</div></fieldset>
+                <fieldset className="space-y-2"><legend className="mb-1 text-xs font-semibold uppercase tracking-widest text-neon">Kirleticiler (µg/m³, varsayım)</legend><p className="text-xs text-fg-mute">EU AQI&apos;ya PM2.5, PM10, NO₂, SO₂ ve O₃ girer; CO dahil değildir. Önerilen yöntem: PM değerleri 24 saatlik ortalama, gazlar saatlik değer olarak yorumlanır; µg/m³ AB referans koşullarında (ayrıntı: docs/scenario-aqi-method.md). AQI&apos;yı backend hesaplar.</p><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{group("pollutant")}</div></fieldset>
                 <fieldset className="space-y-2"><legend className="mb-1 text-xs font-semibold uppercase tracking-widest text-neon">Kullanıcı varsayımları</legend><div className="grid gap-3 sm:grid-cols-2">{group("assumption")}</div>
                   <p className="text-xs text-fg-mute">Trafik yoğunluğu ve sanayi faaliyet seviyesi kullanıcı varsayımıdır; ölçüm veya tahmin değildir ve kirliliği hesaplamaz.</p></fieldset>
                 <div>
@@ -157,7 +213,7 @@ export function SimulationPanel() {
                   </button>
                   <Button onClick={() => { resetSimulation(); setFormErr(null); }}>Sıfırla</Button>
                 </div>
-                <p className="text-xs text-fg-mute">&ldquo;Simüle et&rdquo; yalnızca sıcaklık, rüzgâr hızı ve yağışı kullanır (backend&apos;in /api/simulation uç noktası bunları kabul eder). Diğer 10 değişken yalnızca yapay zekâ analizine gönderilir.</p>
+                <p className="text-xs text-fg-mute">&ldquo;Simüle et&rdquo; hava durumunu ve (değiştirdiyseniz) kirleticileri /api/simulation&apos;a gönderir; senaryo AQI&apos;sını yalnızca backend hesaplayabilir. Nem, rüzgâr yönü, trafik ve sanayi yalnızca yapay zekâ analizine gönderilir.</p>
               </form>
               {sim.cleared && <p role="status" className="text-xs text-amber-signal">Girdiler değişti: önceki simülasyon ve analiz sonuçları temizlendi. Yeni sonuç için yeniden çalıştırın.</p>}
               {err && <Alert tone="red" role="alert" title="Simülasyon çalışmadı.">{err}</Alert>}

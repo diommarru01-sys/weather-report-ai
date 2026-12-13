@@ -102,7 +102,7 @@ const put = (id: DistrictId, next: DistrictSim) => commit({ ...state, districts:
 export function useSimulation() {
   const s = useSyncExternalStore(sub, () => state, () => SERVER);
   const d = s.districts[s.selected] ?? BLANK;
-  return { selected: s.selected, d, modified: modifiedSet(s) };
+  return { selected: s.selected, d, modified: modifiedSet(s), all: s.districts };
 }
 const isModified = (d: DistrictSim) => Object.keys(d.raw).length > 0 || d.preset != null;
 const modifiedCache = new WeakMap<State, ReadonlySet<string>>();
@@ -158,19 +158,41 @@ const msg = (e: unknown) => (e instanceof ApiFailure || e instanceof InvalidShap
 /**
  * Deterministic what-if for ONE district. /api/simulation has no district parameter and takes its unedited weather
  * from the province centre, so the three weather fields are sent explicitly from the district's own baseline.
+ * Manual pollutant values are sent ONLY if the user changed a pollutant (proposed fields, see docs/scenario-aqi-method.md);
+ * if the backend rejects them (HTTP 422) the call is repeated without them and flagged `unavailable`.
  */
-export async function runLocal(id: DistrictId, input: SimulationInput, baseWeather: Partial<Record<"temperature" | "windSpeed" | "precipitation", number | null>>) {
+export async function runLocal(
+  id: DistrictId,
+  input: SimulationInput,
+  baseWeather: Partial<Record<"temperature" | "windSpeed" | "precipitation", number | null>>,
+  baseAir: Partial<Record<Pollutant, number | null>>,
+) {
   const body: SimulationRequest = {};
   for (const k of ["temperature", "windSpeed", "precipitation"] as const) {
     const val = input[k] ?? baseWeather[k] ?? null;
     if (val != null) body[k] = val;
   }
+  const withAir: SimulationRequest = { ...body };
+  const sendsAir = POLLUTANT_KEYS.some((k) => input[k] != null);
+  if (sendsAir) for (const k of POLLUTANT_KEYS) {
+    const val = input[k] ?? baseAir[k] ?? null;
+    if (val != null) withAir[k] = val;
+  }
   const v = get(id).version;
   put(id, { ...get(id), local: { status: "loading", data: null, error: null }, cleared: false });
   let next: Async<SimulationResult>;
   try {
-    const r = await apiPost<SimulationResult>("/api/simulation", body);
-    next = { status: "ok", data: normalizeSimulation(r.data as SimulationResult), error: null, usedFallback: r.usedFallback };
+    let r;
+    let unavailable = false;
+    try {
+      r = await apiPost<SimulationResult>("/api/simulation", withAir);
+    } catch (e) {
+      if (sendsAir && e instanceof ApiFailure && e.status === 422) {
+        r = await apiPost<SimulationResult>("/api/simulation", body); // backend does not know the pollutant fields yet
+        unavailable = true;
+      } else throw e;
+    }
+    next = { status: "ok", data: normalizeSimulation(r.data as SimulationResult), error: null, usedFallback: r.usedFallback, unavailable };
   } catch (e) {
     next = { status: "error", data: null, error: msg(e) };
   }

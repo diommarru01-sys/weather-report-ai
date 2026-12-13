@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import type { ComponentProps } from "react";
 import { EAQI_CATEGORIES, type DistrictId } from "@/lib/contracts";
 import { ErrorBox, ProvenanceList, formatTime } from "../Banners";
 import { DISTRICTS, NO_DATA_COLOR, regionColor, useRegions } from "../regions";
@@ -12,7 +13,7 @@ const DistrictMap = dynamic(() => import("./DistrictMap"), {
   loading: () => <div className="h-80 animate-pulse rounded-xl bg-ink-800 sm:h-[28rem]" />,
 });
 
-export function DistrictLegend() {
+export function DistrictLegend({ simulation = false }: { simulation?: boolean }) {
   return (
     <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-fg-soft" aria-label="EU AQI renk skalası">
       {EAQI_CATEGORIES.map((c) => (
@@ -25,6 +26,12 @@ export function DistrictLegend() {
         <span className="inline-block h-3 w-5 rounded-sm opacity-60" style={{ background: NO_DATA_COLOR }} aria-hidden />
         Veri yok
       </li>
+      {simulation && (
+        <li className="flex items-center gap-1.5">
+          <span className="inline-block h-3 w-5 rounded-sm opacity-60" style={{ background: "#8b7fd8" }} aria-hidden />
+          Senaryo AQI&apos;si bekleniyor
+        </li>
+      )}
     </ul>
   );
 }
@@ -35,13 +42,15 @@ export function DistrictLegend() {
  * a scenario AQI is never computed in the frontend.
  */
 export function DistrictMapPanel({
-  mode, selectedId, onSelect, modifiedIds, heightClass,
+  mode, selectedId, onSelect, modifiedIds, scenario, heightClass, fitPadding,
 }: {
   mode: "live" | "simulation";
   selectedId: DistrictId | null;
   onSelect: (id: DistrictId) => void;
   modifiedIds?: ReadonlySet<string>;
+  scenario?: ComponentProps<typeof DistrictMap>["scenario"];
   heightClass?: string;
+  fitPadding?: number;
 }) {
   const reg = useRegions();
   const src = reg.data?.provenance[0] ?? reg.data?.regions.find((r) => r.provenance.length)?.provenance[0];
@@ -50,19 +59,19 @@ export function DistrictMapPanel({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         {mode === "live" ? <Badge tone="cyan">canlı model verisi haritası</Badge> : <Badge tone="violet">simülasyon haritası · hedef ilçeyi seçin</Badge>}
-        {mode === "simulation" && <span className="text-xs text-fg-mute">Renkler canlı model AQI&apos;sıdır; senaryo AQI&apos;sı hesaplanmadı. Mor kesikli çerçeve: girdileri değiştirilmiş ilçe.</span>}
+        {mode === "simulation" && <span className="text-xs text-fg-mute">Değiştirilmemiş ilçeler canlı model rengini taşır. Kirleticisi değiştirilen ilçe, backend geçerli bir senaryo AQI&apos;sı döndürünce o renge boyanır; o zamana kadar &ldquo;Senaryo AQI&apos;si bekleniyor&rdquo; yazar. İnce açık çerçeve seçili ilçedir.</span>}
       </div>
 
       {!reg.available && <Alert tone="amber" role="status" title="Canlı backend gerekli.">İlçe bazlı değerler yalnızca canlı backend&apos;den gelir; örnek değer üretilmez. Sınırlar gösterilir, ilçeler gri kalır.</Alert>}
       {reg.available && !reg.loading && !reg.data && <ErrorBox onRetry={reg.retry} hint="Veri yokken ilçeler gri gösterilir; örnek değer üretilmez.">{reg.error ?? "İlçe verisi alınamadı."}</ErrorBox>}
       {reg.response?.usedFallback && <Alert tone="amber" role="status">İlçe verisi önbellekteki eski kayıttan geldi; güncel olmayabilir.</Alert>}
 
-      <DistrictMap byId={reg.byId} selectedId={selectedId} onSelect={onSelect} modifiedIds={modifiedIds} heightClass={heightClass} />
-      <DistrictLegend />
+      <DistrictMap byId={reg.byId} selectedId={selectedId} onSelect={onSelect} scenario={scenario} variant={mode} heightClass={heightClass} fitPadding={fitPadding} />
+      <DistrictLegend simulation={mode === "simulation"} />
 
       <div className="flex flex-wrap gap-2" role="group" aria-label="İlçe seçimi">
         {DISTRICTS.map((d) => (
-          <Chip key={d.id} active={selectedId === d.id} color={regionColor(reg.byId[d.id])} onClick={() => onSelect(d.id)}>
+          <Chip key={d.id} active={selectedId === d.id} color={scenario?.[d.id] ? (scenario[d.id]!.state === "ready" ? (scenario[d.id] as { color: string }).color : "#8b7fd8") : regionColor(reg.byId[d.id])} onClick={() => onSelect(d.id)}>
             {d.nameTr}
             {modifiedIds?.has(d.id) ? " ✎" : ""}
           </Chip>

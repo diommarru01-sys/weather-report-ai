@@ -12,43 +12,59 @@ type Props = {
   byId: Partial<Record<DistrictId, RegionData>>;
   selectedId: DistrictId | null;
   onSelect: (id: DistrictId) => void;
-  /** Districts whose simulation inputs were changed (violet dashed frame). */
-  modifiedIds?: ReadonlySet<string>;
+  /**
+   * Simulation overlay per district. "ready": fill + label come from the backend's scenario AQI.
+   * "pending": neutral fill and "Senaryo AQI'si bekleniyor" (the live AQI is NOT shown as a scenario result).
+   * Districts without an entry keep their live colour and value.
+   */
+  scenario?: Partial<Record<DistrictId, { state: "ready"; eaqi: number; color: string } | { state: "pending" }>>;
+  /** "live": thick selection frame (unchanged). "simulation": thin selection frame only. */
+  variant?: "live" | "simulation";
   heightClass?: string;
+  /** Pixel padding used when fitting the province (default 8). */
+  fitPadding?: number;
 };
 
 type Feat = { properties: { id: DistrictId; nameTr: string } };
 const allBounds = L.geoJSON(districts as unknown as GeoJsonObject).getBounds();
 
 /** Keeps the whole province in view, also after container resizes (mobile rotation, tab switches). */
-function FitProvince() {
+function FitProvince({ padding }: { padding: number }) {
   const map = useMap();
   useEffect(() => {
     const fit = () => {
       map.invalidateSize();
-      map.fitBounds(allBounds, { padding: [8, 8] });
+      map.fitBounds(allBounds, { padding: [padding, padding] });
     };
     fit();
+    // The container may still be laying out when it mounts (panel just opened): re-fit once it has settled.
+    const t = window.setTimeout(fit, 250);
     const ro = new ResizeObserver(fit);
     ro.observe(map.getContainer());
-    return () => ro.disconnect();
-  }, [map]);
+    return () => {
+      window.clearTimeout(t);
+      ro.disconnect();
+    };
+  }, [map, padding]);
   return null;
 }
+
+const PENDING_FILL = "#8b7fd8";
 
 /**
  * Reusable Karabük district map (Leaflet + OSM). Districts come from the licensed GeoJSON in src/data;
  * colours are the shared EU AQI standard applied to regional MODEL data (grey = no data).
  */
-export default function DistrictMap({ byId, selectedId, onSelect, modifiedIds, heightClass = "h-80 sm:h-[28rem]" }: Props) {
+export default function DistrictMap({ byId, selectedId, onSelect, scenario, variant = "live", heightClass = "h-80 sm:h-[28rem]", fitPadding = 8 }: Props) {
   return (
     <MapContainer
       bounds={allBounds}
-      boundsOptions={{ padding: [8, 8] }}
+      boundsOptions={{ padding: [fitPadding, fitPadding] }}
+      zoomSnap={variant === "simulation" ? 0.25 : 1}
       scrollWheelZoom={false}
       className={`nefes-map w-full rounded-xl ${heightClass}`}
     >
-      <FitProvince />
+      <FitProvince padding={fitPadding} />
       <TileLayer
         attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · İlçe sınırları © OpenStreetMap katkıcıları (ODbL), geoBoundaries aracılığıyla'
         url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -56,23 +72,28 @@ export default function DistrictMap({ byId, selectedId, onSelect, modifiedIds, h
       {(districts.features as unknown as Array<Feat & GeoJsonObject>).map((f) => {
         const id = f.properties.id;
         const r = byId[id];
-        const color = regionColor(r);
-        const noData = color === NO_DATA_COLOR;
+        const sc = scenario?.[id];
+        const liveColor = regionColor(r);
+        const color = sc ? (sc.state === "ready" ? sc.color : PENDING_FILL) : liveColor;
+        const noData = !sc && liveColor === NO_DATA_COLOR;
         const selected = selectedId === id;
-        const modified = !!modifiedIds?.has(id);
         const eaqi = r?.current?.eaqi;
-        const label = `<strong>${f.properties.nameTr}</strong><br>${noData || eaqi == null ? "Veri yok" : `AQI ${Math.round(eaqi)}`}`;
-        const sig = `${id}|${color}|${selected}|${modified}|${eaqi ?? "n"}`;
+        const name = f.properties.nameTr;
+        const label = sc
+          ? sc.state === "ready"
+            ? `<strong>${name}</strong><br>Senaryo AQI ${Math.round(sc.eaqi)}`
+            : `<strong>${name}</strong><br><small>Senaryo AQI'si<br>bekleniyor</small>`
+          : `<strong>${name}</strong><br>${noData || eaqi == null ? "Veri yok" : `AQI ${Math.round(eaqi)}`}`;
+        const sig = `${id}|${color}|${selected}|${variant}|${sc ? (sc.state === "ready" ? sc.eaqi : "p") : eaqi ?? "n"}`;
         return (
           <GeoJSON
             key={sig}
             data={f as unknown as GeoJsonObject}
             style={() => ({
-              color: modified ? "#a78bfa" : selected ? "#22d3ee" : "#e8f0ff",
-              weight: modified ? 4.5 : selected ? 4 : 1.5,
-              dashArray: modified ? "9 6" : undefined,
+              color: selected ? "#22d3ee" : "#e8f0ff",
+              weight: selected ? (variant === "simulation" ? 2.5 : 4) : 1.5,
               fillColor: color,
-              fillOpacity: noData ? 0.25 : 0.45,
+              fillOpacity: noData ? 0.25 : sc ? (sc.state === "ready" ? 0.7 : 0.4) : 0.45,
             })}
             onEachFeature={(_, layer) => {
               layer.bindTooltip(label, { permanent: true, direction: "center", className: "nefes-district-label" });
