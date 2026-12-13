@@ -1,10 +1,14 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.air_quality import router as air_quality_router
 from app.api.analysis import router as analysis_router
 from app.api.health_guidance import router as health_guidance_router
 from app.api.lifestyle import router as lifestyle_router
+from app.api.simulation_analysis import error_response
+from app.api.simulation_analysis import router as simulation_analysis_router
 from app.api.regions import router as regions_router
 from app.api.weather import router as weather_router
 
@@ -35,6 +39,18 @@ app.include_router(analysis_router)
 app.include_router(lifestyle_router)
 app.include_router(regions_router)
 app.include_router(health_guidance_router)
+app.include_router(simulation_analysis_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_handler(request: Request, exc: RequestValidationError):
+    """/api/simulation/analyze için 422'yi ApiResponse zarfında döndürür."""
+    if request.url.path == "/api/simulation/analyze":
+        return error_response(
+            422, "INVALID_DATA",
+            "Geçersiz senaryo girdisi: değerler izin verilen aralıkta olmalı ve bilinmeyen alan içermemelidir.",
+        )
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.get("/api/health", tags=["health"])
