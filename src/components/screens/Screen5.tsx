@@ -1,6 +1,6 @@
 "use client";
 
-import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, CartesianGrid, ComposedChart, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ForecastPoint } from "@/lib/contracts";
 import { useApi } from "../useApi";
 import { DataKindBadge, ErrorBox, Loading, ProvenanceList, SampleBanner } from "../Banners";
@@ -13,15 +13,20 @@ const dayHour = (iso: string) => fmt(iso, { weekday: "short", hour: "2-digit", m
 const dayName = (iso: string) => fmt(iso, { weekday: "long", day: "numeric", month: "long" });
 
 export function Screen5() {
-  const { response, loading, error, isSample } = useApi("/api/air/forecast");
+  const { response, loading, error, isSample, retry } = useApi("/api/air/forecast");
   if (loading) return <Loading />;
   const d = response?.data;
-  if (!d) return <ErrorBox>{error ?? "Tahmin alınamadı."}</ErrorBox>;
+  if (!d) return <ErrorBox onRetry={retry} hint={isSample ? undefined : "Örnek veri gösterilmez."}>{error ?? "Tahmin alınamadı."}</ErrorBox>;
 
   const valid = d.hourly.filter((p): p is ForecastPoint & { eaqi: number } => p.eaqi != null);
   const best = valid.length ? valid.reduce((a, b) => (b.eaqi < a.eaqi ? b : a)) : null;
   const worst = valid.length ? valid.reduce((a, b) => (b.eaqi > a.eaqi ? b : a)) : null;
   const data = d.hourly.map((p) => ({ saat: dayHour(p.time), "EU AQI": p.eaqi, "PM2.5": p.pm2_5, PM10: p.pm10 }));
+
+  const weatherPoints = d.hourly.filter((p) => p.weather && (p.weather.temperature != null || p.weather.windSpeed != null));
+  const wxData = d.hourly.map((p) => ({ saat: dayHour(p.time), "Sıcaklık (°C)": p.weather?.temperature ?? null, "Rüzgâr (km/sa)": p.weather?.windSpeed ?? null }));
+  const categoryFilled = d.hourly.filter((p) => p.category == null && p.eaqi != null).length;
+  const noEaqi = d.hourly.filter((p) => p.eaqi == null).length;
 
   // Group hours by calendar day for the strip.
   const days: Array<{ label: string; points: ForecastPoint[] }> = [];
@@ -80,7 +85,7 @@ export function Screen5() {
                     const isBest = best?.time === p.time;
                     const isWorst = worst?.time === p.time;
                     return (
-                      <li key={p.time} className="w-11 text-center" title={`${dayHour(p.time)} — ${c?.labelTr ?? "veri yok"}`}>
+                      <li key={p.time} className="w-11 text-center" title={`${dayHour(p.time)} — ${c?.labelTr ?? "veri yok"}${p.weather?.temperature != null ? `, ${p.weather.temperature}°C` : ""}${p.weather?.windSpeed != null ? `, rüzgâr ${p.weather.windSpeed} km/sa` : ""}`}>
                         <div className={`rounded-lg py-2 text-sm font-bold ${isBest || isWorst ? "ring-2 ring-white" : ""}`} style={{ background: c?.color ?? "#243d69", color: c ? textOn(c.color) : "#b6c5e0" }}>
                           {p.eaqi ?? "—"}
                         </div>
@@ -125,11 +130,41 @@ export function Screen5() {
       </Card>
 
       <Card>
+        <SectionHeader title="Meteoroloji tahmini" hint="Sıcaklık ve rüzgâr hızı (model tahmini)" right={<DataKindBadge isSample={isSample} origin="forecast" />} />
+        {weatherPoints.length === 0 ? (
+          <p className="rounded-xl bg-ink-800 p-4 text-sm text-fg-soft">Bu tahmin için meteoroloji verisi alınamadı (weather alanı boş).</p>
+        ) : (
+          <>
+            <ChartBox label="Sıcaklık ve rüzgâr hızı tahmini" h="h-64">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={wxData} margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={chartStyle.grid} />
+                  <XAxis dataKey="saat" interval={11} minTickGap={24} tick={chartStyle.tick} stroke={chartStyle.grid} />
+                  <YAxis tick={chartStyle.tick} stroke={chartStyle.grid} width={40} />
+                  <Tooltip {...chartStyle.tooltip} />
+                  <Line dataKey="Sıcaklık (°C)" stroke="#34d399" strokeWidth={2.5} dot={false} isAnimationActive={false} connectNulls={false} />
+                  <Line dataKey="Rüzgâr (km/sa)" stroke="#22d3ee" strokeWidth={2} strokeDasharray="6 3" dot={false} isAnimationActive={false} connectNulls={false} />
+                </LineChart>
+              </ResponsiveContainer>
+            </ChartBox>
+            <div className="mt-2">
+              <Legend items={[{ color: "#34d399", label: "Sıcaklık (°C)" }, { color: "#22d3ee", label: "Rüzgâr hızı (km/sa)", dashed: true }]} />
+            </div>
+            {weatherPoints.length < d.hourly.length && (
+              <p className="mt-2 text-xs text-amber-signal">{d.hourly.length - weatherPoints.length} saat için meteoroloji verisi yok; çizgide boşluk olarak görünür.</p>
+            )}
+          </>
+        )}
+      </Card>
+
+      <Card>
         <SectionHeader title="Veri kaynağı ve belirsizlik" />
         <ProvenanceList items={d.provenance} sample={isSample} />
         <ul className="mt-3 list-disc space-y-1 pl-5 text-xs text-fg-soft">
           <li>Tahmin bölgesel bir modele dayanır (yaklaşık kilometre ölçekli); sokak veya mahalle ölçeğini yansıtmaz.</li>
           <li>Belirsizlik ileri saatlere doğru artar; yerel yanma kaynakları ve ani rüzgâr değişimleri modelde eksik kalabilir.</li>
+          {categoryFilled > 0 && <li>{categoryFilled} saatin kategorisi backend&apos;den gelmedi; EU AQI değerinden ortak sözleşme tablosuna göre hesaplandı.</li>}
+          {noEaqi > 0 && <li>{noEaqi} saat için EU AQI değeri yok; bu saatler “Veri yok” olarak gösteriliyor.</li>}
           {d.quality.warnings.map((w, i) => (
             <li key={i}>{w}</li>
           ))}

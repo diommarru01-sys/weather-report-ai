@@ -57,10 +57,10 @@ function ActionCard({ a, rank, hot }: { a: PriorityAction; rank: number; hot: bo
 }
 
 export function Screen3() {
-  const { response, loading, error, isSample } = useApi("/api/analysis/priorities");
+  const { response, loading, error, isSample, retry } = useApi("/api/analysis/priorities");
   if (loading) return <Loading />;
   const d = response?.data;
-  if (!d) return <ErrorBox>{error ?? "Öncelik listesi alınamadı."}</ErrorBox>;
+  if (!d) return <ErrorBox onRetry={retry} hint={isSample ? undefined : "Örnek veri gösterilmez."}>{error ?? "Öncelik listesi alınamadı."}</ErrorBox>;
   if (d.insufficientData || d.actions.length === 0)
     return <p className="rounded-xl bg-ink-800 p-8 text-center text-lg font-semibold text-fg-soft">Yeterli veri yok; öncelik sıralaması üretilmedi.</p>;
 
@@ -80,6 +80,9 @@ export function Screen3() {
         <p className="mt-1 text-sm text-fg-soft">{sorted.length} müdahale; kanıt gücü, fayda potansiyeli, aciliyet ve uygulanabilirliğe göre sıralandı.</p>
       </Card>
       <Alert tone="amber">Öncelikler deneysel hipotezlere dayanır. Faydalar <strong>potansiyeldir</strong>; gerçekleşmiş bir iyileşme değildir.</Alert>
+      {sorted.some((a) => a.rationaleTr.includes("%")) && (
+        <Alert tone="violet">Gerekçe metinlerindeki yüzdeler deneysel hipotez ağırlıklarıdır; kaynakların emisyon payı veya gerçekleşmiş bir azalma değildir.</Alert>
+      )}
 
       {groups.map(([title, hint, horizon]) => {
         const list = sorted.filter((a) => a.horizon === horizon);

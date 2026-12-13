@@ -16,13 +16,19 @@ import type {
 } from "@/lib/contracts";
 import { mockAirCurrent } from "./mockData";
 import { API_MODE, ApiFailure, apiGet } from "./api/client";
-import { InvalidShape, normalizeCurrentAir } from "./api/normalize";
+import { InvalidShape, normalizeCurrentAir, normalizeForecast, normalizePriorities, normalizeReport, normalizeSources } from "./api/normalize";
 import type { CurrentAir } from "./api/types";
 import { mockForecast } from "./mockForecast";
 import { mockPriorities, mockReport, mockSources } from "./mockAnalysis";
 
 /** Endpoints the backend really serves today. Everything else stays labelled sample data. */
-const LIVE_PATHS: ReadonlySet<string> = new Set(["/api/air/current"]);
+const LIVE_PATHS: ReadonlySet<string> = new Set([
+  "/api/air/current",
+  "/api/air/forecast",
+  "/api/analysis/sources",
+  "/api/analysis/priorities",
+  "/api/report", // GET (verified in backend source)
+]);
 const isLive = (path: string) => API_MODE === "live" && LIVE_PATHS.has(path);
 
 interface Endpoints {
@@ -30,7 +36,6 @@ interface Endpoints {
   "/api/analysis/sources": SourceAnalysis;
   "/api/analysis/priorities": PriorityList;
   "/api/air/forecast": AirQualityForecast;
-  /** Served by POST in live mode (body: ReportRequest); GET in mock mode. */
   "/api/report": MunicipalReport;
 }
 type Path = keyof Endpoints;
@@ -85,11 +90,15 @@ function entry(path: string): Entry {
 async function fetchLive<P extends Path>(path: P): Promise<Snap<Endpoints[P]>> {
   try {
     const res = await apiGet<Endpoints[P]>(path);
-    if (path === "/api/air/current") {
-      const data = normalizeCurrentAir(res.data as CurrentAir) as Endpoints[P];
-      return { response: { ...res, data }, loading: false, error: null };
-    }
-    return { response: res, loading: false, error: null };
+    const norm: { [K in Path]: (d: Endpoints[K]) => Endpoints[K] } = {
+      "/api/air/current": normalizeCurrentAir,
+      "/api/air/forecast": normalizeForecast,
+      "/api/analysis/sources": normalizeSources,
+      "/api/analysis/priorities": normalizePriorities,
+      "/api/report": normalizeReport,
+    };
+    const data = norm[path](res.data as Endpoints[P]);
+    return { response: { ...res, data }, loading: false, error: null };
   } catch (e) {
     if (e instanceof ApiFailure || e instanceof InvalidShape) return { response: null, loading: false, error: e.message };
     return { response: null, loading: false, error: "Beklenmeyen bir hata oluştu." };

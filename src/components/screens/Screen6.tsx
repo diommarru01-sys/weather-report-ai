@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { AirQualitySnapshot, PriorityList, ReportSection, SourceAnalysis } from "@/lib/contracts";
+import type { PriorityList, ReportSection } from "@/lib/contracts";
 import { useApi } from "../useApi";
 import { ErrorBox, Loading, SampleBanner, formatTime } from "../Banners";
 import { Alert, Badge, Button, Card } from "../ui";
@@ -32,49 +32,50 @@ function Plan({ title, tone, items }: { title: string; tone: string; items: stri
   );
 }
 
-function ReportBody({ req, airIsLive }: { req: { snapshot: AirQualitySnapshot; sources: SourceAnalysis; priorities: PriorityList }; airIsLive: boolean }) {
-  const { response, loading, error, isSample } = useApi("/api/report");
+const GENERATOR: Record<"gemini" | "template", { label: string; tone: "violet" | "neutral"; note: string }> = {
+  gemini: { label: "Yapay zekâ (Gemini) ile yazıldı", tone: "violet", note: "Metin bir dil modeli tarafından üretildi; sayıları ayrıca doğrulanmalıdır." },
+  template: { label: "Şablon / kural tabanlı rapor", tone: "neutral", note: "Bu metin bir dil modeli tarafından üretilmedi; kural tabanlı analiz çıktısından şablonla oluşturuldu." },
+};
+
+function ReportBody({ priorities, priError }: { priorities: PriorityList | null; priError: string | null }) {
+  const { response, loading, error, isSample, retry } = useApi("/api/report");
   const [copied, setCopied] = useState(false);
-  if (loading) return <p className="p-6 text-fg-mute">Rapor hazırlanıyor…</p>;
+  if (loading) return <Loading label="Rapor hazırlanıyor…" />;
   const r = response?.data;
-  if (!r) return <ErrorBox>{error ?? "Rapor alınamadı."}</ErrorBox>;
+  if (!r) return <ErrorBox onRetry={retry} hint={isSample ? undefined : "Örnek rapor gösterilmez."}>{error ?? "Rapor alınamadı."}</ErrorBox>;
 
   const text = r.sections.map((s) => `${s.titleTr}\n${s.bodyTr}`).join("\n\n");
-  const immediate = req.priorities.actions.filter((a) => a.horizon === "immediate");
-  const longTerm = req.priorities.actions.filter((a) => a.horizon === "long_term");
+  const immediate = priorities?.actions.filter((a) => a.horizon === "immediate") ?? [];
+  const longTerm = priorities?.actions.filter((a) => a.horizon === "long_term") ?? [];
   const summary = r.sections.find((s) => s.id === "current_status");
+  const gen = GENERATOR[r.generator];
 
   return (
     <div className="space-y-5">
-      <div className="no-print space-y-3">
-        {isSample && <SampleBanner />}
-        {isSample && airIsLive && (
-          <Alert tone="amber" title="Dikkat:">
-            Bu rapor örnek (sentetik) verilerden oluşturulmuştur; Bugün ekranındaki canlı model verisiyle eşleşmez.
-          </Alert>
-        )}
-      </div>
+      <div className="no-print space-y-3">{isSample && <SampleBanner />}</div>
 
       <Card glow>
         <div className="flex flex-wrap items-start gap-3">
           <div>
             <p className="text-xs font-semibold uppercase tracking-widest text-neon">Yönetici özeti · Karabük hava kalitesi</p>
-            <p className="mt-1 text-sm text-fg-soft">
-              Hazırlanma: {formatTime(r.generatedAt)} · <Badge tone={r.generator === "gemini" ? "violet" : "neutral"}>{r.generator === "gemini" ? "Yapay zekâ (Gemini)" : "Şablon tabanlı"}</Badge>{" "}
-              {r.numbersVerified ? <Badge tone="green">sayılar doğrulandı</Badge> : null}
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-fg-soft">
+              Hazırlanma: {formatTime(r.generatedAt)}
+              <Badge tone={gen.tone}>{gen.label}</Badge>
+              {r.numbersVerified ? <Badge tone="green">sayılar doğrulandı</Badge> : <Badge tone="red">sayılar doğrulanmadı</Badge>}
             </p>
+            <p className="mt-1 text-xs text-fg-mute">{gen.note}</p>
           </div>
           <div className="no-print ml-auto flex gap-2">
             <Button onClick={() => navigator.clipboard.writeText(text).then(() => setCopied(true))}>{copied ? "✓ Kopyalandı" : "Kopyala"}</Button>
             <Button variant="primary" onClick={() => window.print()}>Yazdır / PDF</Button>
           </div>
         </div>
-        {summary && <p className="mt-4 text-lg font-medium leading-snug">{summary.bodyTr}</p>}
+        {summary && <p className="mt-4 whitespace-pre-line text-lg font-medium leading-snug">{summary.bodyTr}</p>}
       </Card>
 
       {!r.numbersVerified && (
         <Alert tone="red" role="alert" title="Uyarı:">
-          Rapordaki sayılar girdi verisiyle doğrulanamadı. Kullanmadan önce kontrol edin.
+          Rapordaki sayılar girdi verisiyle programatik olarak doğrulanmadı. Kullanmadan önce kontrol edin.
         </Alert>
       )}
 
@@ -85,9 +86,12 @@ function ReportBody({ req, airIsLive }: { req: { snapshot: AirQualitySnapshot; s
             <Card key={s.id}>
               <div className="flex items-start gap-3">
                 <span className="font-mono text-sm font-bold text-neon">{NUM[s.id]}</span>
-                <div>
+                <div className="min-w-0">
                   <h2 className="font-semibold">{s.titleTr}</h2>
-                  <p className="mt-1 text-sm leading-relaxed text-fg-soft">{s.bodyTr}</p>
+                  <p className="mt-1 whitespace-pre-line text-sm leading-relaxed text-fg-soft">{s.bodyTr}</p>
+                  {s.bodyTr.includes("%") && (
+                    <p className="mt-2 text-xs text-violet-signal">Bu bölümdeki yüzdeler deneysel hipotez puanlarıdır; emisyon katkı payı değildir.</p>
+                  )}
                 </div>
               </div>
             </Card>
@@ -100,15 +104,24 @@ function ReportBody({ req, airIsLive }: { req: { snapshot: AirQualitySnapshot; s
           <Card key={s.id} glow>
             <div className="flex items-start gap-3">
               <span className="font-mono text-sm font-bold text-neon">{NUM[s.id]}</span>
-              <div>
+              <div className="min-w-0">
                 <h2 className="font-semibold">{s.titleTr}</h2>
-                <p className="mt-1 text-sm text-fg-soft">{s.bodyTr}</p>
+                <p className="mt-1 whitespace-pre-line break-words text-sm text-fg-soft">{s.bodyTr}</p>
               </div>
             </div>
-            <div className="mt-4 grid gap-3 md:grid-cols-2">
-              <Plan title="Kısa vadeli — hemen uygulanabilir" tone="text-mint" items={immediate.map((a) => a.titleTr)} />
-              <Plan title="Uzun vadeli" tone="text-neon" items={longTerm.map((a) => a.titleTr)} />
-            </div>
+            {!priorities && (
+              <div className="mt-4">
+                <Alert tone="amber" title="Kısa/uzun vadeli liste gösterilemiyor:">
+                  {priError ?? "Öncelik verisi alınamadı."}
+                </Alert>
+              </div>
+            )}
+            {priorities && (
+              <div className="mt-4 grid gap-3 md:grid-cols-2">
+                <Plan title="Kısa vadeli — hemen uygulanabilir" tone="text-mint" items={immediate.map((a) => a.titleTr)} />
+                <Plan title="Uzun vadeli" tone="text-neon" items={longTerm.map((a) => a.titleTr)} />
+              </div>
+            )}
           </Card>
         ))}
 
@@ -118,17 +131,8 @@ function ReportBody({ req, airIsLive }: { req: { snapshot: AirQualitySnapshot; s
 }
 
 export function Screen6() {
-  const a = useApi("/api/air/current");
-  const b = useApi("/api/analysis/sources");
-  const c = useApi("/api/analysis/priorities");
-  if (a.loading || b.loading || c.loading) return <Loading />;
-  const snapshot = a.response?.data, sources = b.response?.data, priorities = c.response?.data;
-  if (!snapshot || !sources || !priorities) return <ErrorBox>{a.error ?? b.error ?? c.error ?? "Rapor için gerekli veriler alınamadı."}</ErrorBox>;
-  const full: AirQualitySnapshot = {
-    ...snapshot,
-    weather: snapshot.weather ?? [],
-    stations: snapshot.stations ?? [],
-    currentCategory: snapshot.currentCategory ?? null,
-  };
-  return <ReportBody req={{ snapshot: full, sources, priorities }} airIsLive={!a.isSample} />;
+  // The plan cards use the same priorities snapshot as the Öncelik screen.
+  const pr = useApi("/api/analysis/priorities");
+  if (pr.loading) return <Loading label="Rapor için öncelik verisi alınıyor…" />;
+  return <ReportBody priorities={pr.response?.data ?? null} priError={pr.error} />;
 }

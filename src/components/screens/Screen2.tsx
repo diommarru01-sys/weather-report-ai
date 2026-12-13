@@ -4,6 +4,7 @@ import { Cell, Pie, PieChart, ResponsiveContainer, Tooltip } from "recharts";
 import type { Confidence, SourceHypothesis, SourceId } from "@/lib/contracts";
 import { useApi } from "../useApi";
 import { ErrorBox, Loading, ProvenanceList, SampleBanner } from "../Banners";
+import { ANALYSIS_MIN_HOURS } from "@/lib/contracts";
 import { Alert, Badge, Card, ChartBox, SectionHeader, chartStyle, type Tone } from "../ui";
 
 const COLORS: Record<SourceId, string> = {
@@ -78,9 +79,11 @@ function HypothesisCard({ h }: { h: SourceHypothesis }) {
                     {e.descriptionTr}{" "}
                     <Badge tone={e.direction === "supports" ? "green" : "red"}>{e.direction === "supports" ? "destekliyor" : "zayıflatıyor"}</Badge>
                   </p>
-                  <p className="mt-1 font-mono text-[11px] text-fg-mute">
-                    {Object.entries(e.metrics).map(([k, v]) => `${k}: ${v ?? "—"}`).join("  ·  ")}
-                  </p>
+                  {Object.keys(e.metrics).length > 0 && (
+                    <p className="mt-1 font-mono text-[11px] text-fg-mute">
+                      {Object.entries(e.metrics).map(([k, v]) => `${k}: ${v ?? "—"}`).join("  ·  ")}
+                    </p>
+                  )}
                 </div>
               </li>
             ))}
@@ -97,11 +100,15 @@ function HypothesisCard({ h }: { h: SourceHypothesis }) {
 }
 
 export function Screen2() {
-  const { response, loading, error, isSample } = useApi("/api/analysis/sources");
+  const { response, loading, error, isSample, retry } = useApi("/api/analysis/sources");
   if (loading) return <Loading />;
   const d = response?.data;
-  if (!d) return <ErrorBox>{error ?? "Analiz alınamadı."}</ErrorBox>;
+  if (!d) return <ErrorBox onRetry={retry} hint={isSample ? undefined : "Örnek veri gösterilmez."}>{error ?? "Analiz alınamadı."}</ErrorBox>;
 
+  const sampleHours = d.features.sampleHours;
+  const smallSample = sampleHours < ANALYSIS_MIN_HOURS;
+  const scoreSum = d.hypotheses.reduce((a, h) => a + (h.score ?? 0), 0);
+  const looksLikeShares = Math.abs(scoreSum - 1) < 0.02;
   const ring = d.hypotheses.filter((h) => h.score != null).map((h) => ({ id: h.id, name: h.labelTr, value: h.score as number }));
 
   return (
@@ -111,6 +118,16 @@ export function Screen2() {
         {d.disclaimerTr}
       </Alert>
 
+      {smallSample && (
+        <Alert tone="red" role="alert" title="Örneklem yetersiz:">
+          Analiz yalnızca {sampleHours} saatlik veriye dayanıyor; güvenilir saatlik profil ve hafta içi/sonu karşılaştırması için en az {ANALYSIS_MIN_HOURS} saat (14 gün) gerekir. Sonuçlar kesin değil, yalnızca ön göstergedir.
+        </Alert>
+      )}
+      {!d.insufficientData && looksLikeShares && (
+        <Alert tone="amber" title="Dikkat:">
+          Skorların toplamı 1,00&apos;a normalize edilmiş olduğu için pay gibi görünebilir. Bunlar emisyon kaynağı payı veya yüzdesi değildir; deneysel hipotez skorlarıdır.
+        </Alert>
+      )}
       <Card glow>
         <SectionHeader title="Hipotez skorları" hint="Deneysel, açıklanabilir skorlar — kaynak katkısı veya emisyon ölçümü değildir" right={<Badge tone="violet">deneysel</Badge>} />
         {d.insufficientData || ring.length === 0 ? (

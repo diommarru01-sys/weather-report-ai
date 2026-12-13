@@ -46,7 +46,7 @@ export default function Home() {
         <div className="ml-auto flex items-center gap-2 text-xs">
           <span className="inline-flex items-center gap-2 rounded-full bg-ink-800 px-3 py-1.5 ring-1 ring-line">
             <span className={`h-2 w-2 rounded-full ${airIsSample || airError ? "bg-amber-signal" : "bg-mint"}`} aria-hidden />
-            {airIsSample ? "Örnek (sentetik) veri" : airLoading ? "Backend'e bağlanılıyor…" : airError ? "Backend bağlantısı yok" : "Bugün: canlı model verisi · diğer ekranlar: örnek"}
+            {airIsSample ? "Örnek (sentetik) veri" : airLoading ? "Backend'e bağlanılıyor…" : airError ? "Canlı veri alınamadı" : "Canlı model verisi (Open-Meteo/CAMS)"}
           </span>
           {snapshotTime && (
             <span className="rounded-full bg-ink-800 px-3 py-1.5 text-fg-soft ring-1 ring-line">
