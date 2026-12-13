@@ -24,6 +24,20 @@ class Settings:
         self.karabuk_lon = float(os.getenv("KARABUK_LON", "32.62768"))
         self.timezone = "Europe/Istanbul"
         self.request_timeout = float(os.getenv("OPEN_METEO_TIMEOUT_SECONDS", "10.0"))
+        # Gemini rapor üretimi için zaman aşımı (saniye). Bu süre aşılırsa
+        # deterministik şablon rapora geçilir.
+        self.gemini_timeout_seconds = float(os.getenv("GEMINI_TIMEOUT_SECONDS", "15.0"))
+
+        # ── OpenAI (POST /api/simulation/analyze) ──
+        # Anahtar yalnızca sunucu ortam değişkeninden okunur; koda yazılmaz,
+        # istemciye gönderilmez, loglanmaz.
+        self.openai_api_key = os.getenv("OPENAI_API_KEY", "").strip()
+        self.openai_model = os.getenv("OPENAI_MODEL", "gpt-5-mini").strip()
+        self.openai_timeout = float(os.getenv("OPENAI_TIMEOUT_SECONDS", "30"))
+        self.openai_max_retries = int(os.getenv("OPENAI_MAX_RETRIES", "1"))
+        self.openai_max_output_tokens = int(os.getenv("OPENAI_MAX_OUTPUT_TOKENS", "3000"))
+        # İstemci (IP) başına dakikada en fazla bu kadar analiz isteği.
+        self.analyze_rate_limit_per_minute = int(os.getenv("ANALYZE_RATE_LIMIT_PER_MINUTE", "6"))
 
         # Önbellek TTL süreleri (saniye)
         self.cache_ttl_air_current = int(os.getenv("CACHE_TTL_AIR_CURRENT", "600"))

@@ -18,19 +18,10 @@ from app.core.cache import cache
 from app.core.config import settings
 from app.models.common import Coordinates
 from app.models.lifestyle import RegionComparisonData, RegionData, RegionWeatherSummary
+from app.services.districts import DISTRICTS
 from app.services.lifestyle import eaqi_category
 from app.services.open_meteo import OpenMeteoAirQualityService, OpenMeteoError
 from app.services.weather import OpenMeteoWeatherService
-
-# Karabük ilçeleri — koordinatlar Open-Meteo Geocoding API ile doğrulandı.
-DISTRICTS: list[dict[str, Any]] = [
-    {"id": "karabuk-merkez", "name": "Karabük Merkez", "lat": 41.20488, "lon": 32.62768},
-    {"id": "safranbolu", "name": "Safranbolu", "lat": 41.25083, "lon": 32.69417},
-    {"id": "yenice", "name": "Yenice", "lat": 41.19962, "lon": 32.33133},
-    {"id": "eskipazar", "name": "Eskipazar", "lat": 40.94298, "lon": 32.53091},
-    {"id": "eflani", "name": "Eflani", "lat": 41.42289, "lon": 32.95761},
-    {"id": "ovacik", "name": "Ovacık", "lat": 41.07661, "lon": 32.91994},
-]
 
 _REGION_NOTE = (
     "Veriler Open-Meteo / CAMS bölgesel model analizidir (~11 km grid); resmî "
@@ -131,6 +122,7 @@ class RegionComparisonService:
                             wind_speed=weather.current.wind_speed,
                             wind_direction=weather.current.wind_direction,
                             precipitation=weather.current.precipitation,
+                            humidity=weather.current.humidity,
                         )
                         if weather is not None
                         else None

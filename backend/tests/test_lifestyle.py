@@ -329,7 +329,122 @@ def test_simulation_accepts_camelcase_and_snake_case():
         assert data["provenance"][0]["origin"] == "simulation"
 
 
-# ── GET /api/regions/compare ───────────────────────────────────────
+# ── POST /api/simulation: ilçe seçimi ──────────────────────────────
+
+
+def test_simulation_with_district_id_uses_district_weather():
+    """districtId verilirse seçili ilçenin canlı meteorolojisi kullanılır."""
+    def weather_handler(request: httpx.Request) -> httpx.Response:
+        latitude = str(request.url.params.get("latitude", ""))
+        if latitude.startswith("41.25"):  # Safranbolu ilçe merkezi
+            payload = _weather_payload()
+            payload["current"]["temperature_2m"] = 11.0
+            return httpx.Response(200, json=payload)
+        return httpx.Response(200, json=_weather_payload())
+
+    _override_dependency(
+        lambda request: httpx.Response(200, json=_sample_payload()),
+        weather_handler=weather_handler,
+    )
+    try:
+        with TestClient(app) as client:
+            merkez = client.post("/api/simulation", json={})
+            safranbolu = client.post(
+                "/api/simulation", json={"districtId": "safranbolu"}
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert merkez.status_code == safranbolu.status_code == 200
+    # districtId yoksa mevcut Karabük Merkez davranışı (geriye dönük uyum)
+    assert merkez.json()["data"]["effectiveWeather"]["temperature"] == -3.5
+    # İlçe seçilince o ilçenin canlı değeri başlangıç verisi olur
+    assert safranbolu.json()["data"]["effectiveWeather"]["temperature"] == 11.0
+
+
+def test_simulation_unknown_district_id_422():
+    _override_dependency(
+        lambda request: httpx.Response(200, json=_sample_payload()),
+        weather_handler=lambda request: httpx.Response(200, json=_weather_payload()),
+    )
+    try:
+        with TestClient(app) as client:
+            response = client.post(
+                "/api/simulation", json={"districtId": "ankara"}
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 422
+
+
+# ── EAQI kategori tutarlılığı ──────────────────────────────────────
+
+
+def test_eaqi_labels_and_bounds_match_canonical_contract():
+    """Kanonik EAQI kategori ID'leri, Türkçe etiketleri ve eşikleri sabittir.
+
+    contracts.ts EAQI_CATEGORIES tablosuyla birebir: good=İyi, fair=Makul,
+    moderate=Orta, poor=Kötü, very_poor=Çok kötü, extremely_poor=Aşırı kötü.
+    """
+    from app.services.lifestyle import EAQI_CATEGORIES
+
+    canonical = {
+        "good": "İyi",
+        "fair": "Makul",
+        "moderate": "Orta",
+        "poor": "Kötü",
+        "very_poor": "Çok kötü",
+        "extremely_poor": "Aşırı kötü",
+    }
+    labels = {category_id: label for category_id, label, _lo, _hi in EAQI_CATEGORIES}
+    assert labels == canonical
+    # Sayısal eşikler (sözleşme bantları) değişmez
+    bounds = [(lo, hi) for _cid, _lbl, lo, hi in EAQI_CATEGORIES]
+    assert bounds == [
+        (0.0, 20.0), (20.0, 40.0), (40.0, 60.0),
+        (60.0, 80.0), (80.0, 100.0), (100.0, None),
+    ]
+
+
+def test_eaqi_category_labels_used_consistently():
+    """Endpoint'lerin döndürdüğü kategori etiketleri kanonik tablodan gelir."""
+    from app.services.lifestyle import EAQI_CATEGORIES, eaqi_category
+
+    canonical = {
+        category_id: label for category_id, label, _lo, _hi in EAQI_CATEGORIES
+    }
+    # EAQI 53 (mock canlı değeri) → moderate/Orta
+    assert eaqi_category(53.0) == ("moderate", canonical["moderate"])
+    # Bant sınırları: 20 → fair, 40 → moderate, 100 → extremely_poor
+    assert eaqi_category(20.0)[0] == "fair"
+    assert eaqi_category(40.0)[0] == "moderate"
+    assert eaqi_category(100.0)[0] == "extremely_poor"
+
+
+# ── EEA uyumu ──────────────────────────────────────────────────────
+
+
+def test_outdoor_warnings_follow_eea_general_population_texts():
+    """Dış ortam uyarıları EEA genel nüfus önerileriyle çelişmez."""
+    from app.services.lifestyle import _OUTDOOR_WARNINGS
+
+    for category in ("good", "fair"):
+        assert "keyfini çıkarın" in _OUTDOOR_WARNINGS[category]
+    # Orta: olağan etkinlikler sürer; hassas kişi notu EEA hassas nüfus
+    # önerisinden gelir (frontend healthEea.ts ile aynı aile)
+    assert "devam edebilirsiniz" in _OUTDOOR_WARNINGS["moderate"]
+    assert "hassas" in _OUTDOOR_WARNINGS["moderate"].lower()
+    # Kötü+: belirti temelli azaltma önerisi (EEA)
+    assert "azaltmayı düşünün" in _OUTDOOR_WARNINGS["poor"]
+    assert "azaltmayı düşünün" in _OUTDOOR_WARNINGS["very_poor"]
+    # Aşırı kötü: genel nüfus için azaltma yönergesi (EEA)
+    assert "azaltın" in _OUTDOOR_WARNINGS["extremely_poor"]
+    # EEA'nın önermediği ifadeler yok (içeride kalın / kesin kısıtlama)
+    for text in _OUTDOOR_WARNINGS.values():
+        assert "içeride kalın" not in text
+        assert "kısıtlamalı" not in text
+        assert "kaçının" not in text
 
 
 def _region_air_payload(eaqi: float, grid_lat: float, grid_lon: float) -> dict[str, Any]:
@@ -408,6 +523,9 @@ def _override_regions(handler):
     app.dependency_overrides[get_region_service] = _generator
 
 
+# ── GET /api/regions/compare ──────────────────────────────────────
+
+
 def test_regions_compare_six_districts():
     _override_regions(_region_handler)
     try:
@@ -442,6 +560,8 @@ def test_regions_compare_six_districts():
     assert "model" in data["noteTr"].lower()
     assert all(r["dataAvailable"] for r in regions)
     assert by_name["Yenice"]["weather"]["temperature"] == 4.0
+    # v2: ilçe meteoroloji özeti nemi de taşır (canlı Open-Meteo verisinden)
+    assert by_name["Yenice"]["weather"]["humidity"] == 80.0
 
 
 def test_regions_unavailable_data_marked():

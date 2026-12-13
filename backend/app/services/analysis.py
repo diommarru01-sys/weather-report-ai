@@ -1,23 +1,31 @@
 """AI analiz motoru (karabuk_ai_engine) entegrasyon katmanı.
 
-Mevcut AI motorunun fonksiyonlarını (analyze_pollution,
-prioritize_interventions, generate_municipality_report,
-classify_air_quality) yeniden kullanır; Open-Meteo verisini motorun
-beklediği biçime dönüştürür.
+Yeni AI motorunun fonksiyonlarını (analyze_hourly_patterns,
+compute_source_attribution, determine_air_status,
+build_interventions_and_groups, generate_municipality_report) yeniden
+kullanır; Open-Meteo verisini motorun beklediği biçime dönüştürür ve
+çıktıyı sözleşmedeki (contracts.ts) JSON yapısına eşler.
 
 Kurallar:
+- Analiz, sözleşmedeki ANALYSIS_WINDOW_DAYS (14 gün) penceresinde ve en az
+  ANALYSIS_MIN_HOURS (168) eksiksiz saatle yapılır; altında güvenli sonuç
+  üretilmez (insufficientData). Geleceğe ait tahmin saatleri gözlem sayılmaz.
 - Eksik kirletici değerleri 0 veya uydurma değerlerle DOLDURULMAZ;
-  eksik veri içeren saatler analize katılmaz.
+  eksik veri içeren saatler analize katılmaz. Motorun normalize_record'u
+  eksik/NaN/sonsuz/negatif değerlerde varsayıl üretmez, hata verir.
 - CO, motorun ppm eşikleriyle uyumlu olacak şekilde μg/m³ → ppm'e
   dönüştürülür (25 °C, 1 atm: ppm = μg/m³ × 24.45 / 28.01 / 1000).
-- Kaynak verisi her zaman "model" olarak işaretlenir.
+- Kaynak verisi her zaman "model" olarak işaretlenir; hipotez skorları
+  emisyon katkı payı değildir.
 """
 
 from __future__ import annotations
 
+import asyncio
 import math
 import os
 import sys
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, List, Optional, Tuple
@@ -34,8 +42,9 @@ except Exception as _exc:  # motor bulunamaz/yüklenemezse kontrollü hata
     karabuk_ai_engine = None  # type: ignore[assignment]
     _ENGINE_IMPORT_ERROR = _exc
 
-from app.core.cache import CacheResult, get_cached_air_current, get_cached_weather_hourly
-from app.models.air_quality import AirCurrentData
+from app.core.cache import get_cached_air_history, get_cached_weather_history
+from app.core.config import settings
+from app.models.air_quality import AirHistoryData, AirPoint
 from app.models.analysis import (
     CorrelationItem,
     EvidenceItem,
@@ -72,17 +81,40 @@ SOURCE_LABELS_TR = {
 }
 CONFIDENCE_MAP = {"Yüksek": "high", "Orta": "medium", "Düşük": "low"}
 
-# Motor ipucu metinleri -> hipotez eşlemesi (belirleyici anahtar kelimeler)
+# Motor kanıt (evidence) metinleri -> hipotez eşlemesi. Yeni motorun
+# kanıt cümlelerine göre belirlenmiştir; atık cümlesi hem "trafik" hem
+# "atık" içerdiğinden waste anahtarları önce denencir.
 _CLUE_KEYWORDS = (
-    ("egzoz", "traffic"),
+    ("atık yakma", "waste"),
+    ("lokal/atık", "waste"),
+    ("Yoğun trafik", "traffic"),
     ("trafik", "traffic"),
     ("Düşük sıcaklık", "heating"),
+    ("ısınma etkisi", "heating"),
     ("yanma gazı", "heating"),
-    ("Sanayi", "industry"),
-    ("Atık sahası", "waste"),
+    ("sanayi", "industry"),
+    ("vadi koridoru", "industry"),
 )
 
+# Motor müdahale kartlarındaki kaynak görünen adları -> sözleşme kimlikleri
+SOURCE_NAME_TO_ID = {
+    "Trafik": "traffic",
+    "Isınma": "heating",
+    "Sanayi": "industry",
+    "Atık": "waste",
+    "Sensör / Veri": "unknown",
+    "Genel İzleme": "unknown",
+}
+
 POLLUTANT_FIELDS = ("pm2_5", "pm10", "no2", "so2", "co", "o3")
+
+# Sözleşme kuralları (src/lib/contracts.ts): analiz en az 168 eksiksiz
+# saat ve önerilen 14 günlük pencere ister.
+ANALYSIS_MIN_HOURS = 168
+ANALYSIS_WINDOW_DAYS = 14
+
+# Bir saatin analize katılması için eksiksiz olması gereken alanlar.
+REQUIRED_POLLUTANT_FIELDS = ("pm2_5", "pm10", "no2", "so2", "co")
 
 DISCLAIMER_TR = (
     "Hipotez puanları deneysel ve açıklanabilir skorlardır; bilimsel olarak "
@@ -91,15 +123,23 @@ DISCLAIMER_TR = (
 )
 MISSING_DATA_TR = [
     "Resmî istasyon ölçümleri (Ulusal Hava Kalitesi İzleme Ağı) henüz entegre edilmedi.",
-    "Saatlik meteoroloji verisi yalnızca son 24 saati kapsıyor.",
+    "Analiz son 14 günlük pencereyle yapılır; güvenilir sonuç için en az "
+    "168 eksiksiz saatlik kayıt gerekir.",
 ]
 
 URGENCY_BY_STATUS = {
-    "Temiz": 0.2,
-    "Orta": 0.4,
+    # Yeni motorun determine_air_status seviyeleri (pencere ortalamasına göre)
+    "İyi": 0.2,
     "Dikkat": 0.6,
-    "Kötü": 0.8,
-    "Tehlikeli": 1.0,
+    "Yüksek Risk": 1.0,
+}
+
+# Motor müdahale etiketleri -> fayda potansiyeli (sezgisel; kesin değer
+# değildir, benefitNoteTr ile birlikte sunulur)
+_BENEFIT_BY_LABEL = {
+    "Hemen yapılabilir": 0.6,
+    "Kısa vadeli": 0.7,
+    "Rutin": 0.3,
 }
 
 # Önbellek fallback verisi kullanıldığında güven düzeyi bir kademe düşürülür.
@@ -143,6 +183,24 @@ def _fmt(value: Optional[float]) -> str:
     return f"{value:g}" if value is not None else "veri yok"
 
 
+@dataclass
+class AnalysisWindow:
+    """14 günlük analiz penceresi: birleştirilmiş, eksiksiz kayıtlar.
+
+    ``air`` ham geçmiş seriyi (quality/provenance için), ``air_points`` ve
+    ``weather_points`` şu ana kadarki saatleri, ``joined`` zaman damgasıyla
+    eşleştirilmiş eksiksiz saat çiftlerini, ``records`` ise bunların motor
+    girişine dönüştürülmüş hâlini taşır.
+    """
+
+    air: AirHistoryData
+    air_points: List[AirPoint]
+    weather_points: List[CurrentWeatherPoint]
+    joined: List[Tuple[AirPoint, CurrentWeatherPoint]]
+    records: List[dict[str, Any]]
+    used_fallback: bool
+
+
 class AirAnalysisService:
     """Open-Meteo verisini AI motoruna bağlayan adaptör servis."""
 
@@ -157,28 +215,53 @@ class AirAnalysisService:
     # ── Veri toplama ve dönüşüm ───────────────────────────────────
 
     @staticmethod
-    def build_engine_records(
-        air: AirCurrentData, weather: List[CurrentWeatherPoint]
-    ) -> list[dict[str, Any]]:
-        """Hava kalitesi + meteoroloji verisini motor girişine dönüştürür.
+    def join_series(
+        points: List[AirPoint], weather: List[CurrentWeatherPoint]
+    ) -> List[Tuple[AirPoint, CurrentWeatherPoint]]:
+        """İki seriyi zaman damgasına göre birleştirir.
 
-        Kayıt, yalnızca her iki kaynakta da aynı saat için eksiksiz veri
-        varsa üretilir; eksik kirletici/metoroloji değeri 0 ile doldurulmaz.
-        CO μg/m³ → ppm'e çevrilir.
+        Yalnızca gerekli alanları (kirleticiler + sıcaklık + rüzgâr yönü)
+        eksiksiz olan saatler döner; eksik değer 0 veya varsayılanla
+        doldurulmaz. Kayıtlar kronolojik sıralanır, tekrarlanan saatler
+        elenir.
         """
-        weather_by_time = {point.time: point for point in weather}
-        records: list[dict[str, Any]] = []
-        for point in air.last_24h:
+        weather_by_time: dict[str, CurrentWeatherPoint] = {}
+        for point in weather:
+            weather_by_time.setdefault(point.time, point)
+        joined: List[Tuple[AirPoint, CurrentWeatherPoint]] = []
+        seen: set[str] = set()
+        for point in sorted(points, key=lambda p: p.time):
+            if point.time in seen:
+                continue  # tekrarlanan saat
+            seen.add(point.time)
             weather_point = weather_by_time.get(point.time)
             if weather_point is None:
                 continue
-            if weather_point.temperature is None or weather_point.wind_direction is None:
+            if (
+                weather_point.temperature is None
+                or weather_point.wind_direction is None
+            ):
                 continue
             if any(
                 getattr(point, field) is None
-                for field in ("pm2_5", "pm10", "no2", "so2", "co")
+                for field in REQUIRED_POLLUTANT_FIELDS
             ):
                 continue
+            joined.append((point, weather_point))
+        return joined
+
+    @staticmethod
+    def _records_from_joined(
+        joined: List[Tuple[AirPoint, CurrentWeatherPoint]]
+    ) -> list[dict[str, Any]]:
+        """Birleştirilmiş saat çiftlerini motor girişine dönüştürür.
+
+        CO μg/m³ → ppm'e çevrilir (motor eşikleri ppm ölçeğinde). Rüzgâr
+        hızı gerçek meteoroloji verisinden km/h → m/s dönüştürülerek
+        taşınır; eksikse None'dır (uydurulmaz, motor doğrular).
+        """
+        records: list[dict[str, Any]] = []
+        for point, weather_point in joined:
             local_time = datetime.fromisoformat(point.time)
             records.append(
                 {
@@ -186,6 +269,11 @@ class AirAnalysisService:
                     "is_weekend": local_time.weekday() >= 5,
                     "temp_c": weather_point.temperature,
                     "wind_from_deg": weather_point.wind_direction,
+                    "wind_speed_ms": (
+                        weather_point.wind_speed / 3.6
+                        if weather_point.wind_speed is not None
+                        else None
+                    ),
                     "pm25": point.pm2_5,
                     "pm10": point.pm10,
                     "no2": point.no2,
@@ -195,19 +283,62 @@ class AirAnalysisService:
             )
         return records
 
-    async def _collect(
-        self,
-    ) -> Tuple[CacheResult[AirCurrentData], CacheResult[List[CurrentWeatherPoint]], list[dict[str, Any]], bool]:
-        """Paylaşılan önbellekten hava kalitesi + meteoroloji verisini alır.
+    @staticmethod
+    def build_engine_records(
+        points: List[AirPoint], weather: List[CurrentWeatherPoint]
+    ) -> list[dict[str, Any]]:
+        """Hava kalitesi + meteoroloji serisini motor girişine dönüştürür.
 
-        Diğer endpoint'lerle aynı önbellek girdilerini kullanır; böylece
-        analiz ve rapor endpoint'leri dış veriyi tekrar tekrar çekmez.
+        Kayıt, yalnızca her iki kaynakta da aynı saat için eksiksiz veri
+        varsa üretilir; eksik kirletici/metoroloji değeri 0 ile doldurulmaz.
         """
-        air_result = await get_cached_air_current(self._air_service)
-        weather_result = await get_cached_weather_hourly(self._weather_service)
-        records = self.build_engine_records(air_result.value, weather_result.value)
-        used_fallback = air_result.used_fallback or weather_result.used_fallback
-        return air_result, weather_result, records, used_fallback
+        return AirAnalysisService._records_from_joined(
+            AirAnalysisService.join_series(points, weather)
+        )
+
+    async def _collect(self) -> AnalysisWindow:
+        """Son 14 günün analiz penceresini paylaşılan cache üzerinden toplar.
+
+        Diğer endpoint'lerle aynı önbellek girdilerini (tarih aralıklı
+        anahtarlar) kullanır; böylece analiz, öncelikler ve rapor
+        endpoint'leri dış veriyi tekrar tekrar çekmez. Geleceğe ait tahmin
+        saatleri gözlem sayılmaz: yalnızca şu ana kadarki saatler
+        birleştirmeye katılır. Veri yetersizliği ile API hatası ayrıdır:
+        API hatası istisna olarak yükselir (502/504'e eşlenir), yetersiz
+        veri ise 200 + insufficientData olarak döner.
+        """
+        now = datetime.now(timezone(timedelta(hours=3)))
+        end_date = now.date()
+        start_date = end_date - timedelta(days=ANALYSIS_WINDOW_DAYS - 1)
+        air_result = await get_cached_air_history(
+            self._air_service, start_date.isoformat(), end_date.isoformat()
+        )
+        weather_result = await get_cached_weather_history(
+            self._weather_service, start_date.isoformat(), end_date.isoformat()
+        )
+        air = air_result.value
+        # Gelecek saatler (bugünün tahmin dilimi) gözlem sayılmaz.
+        air_points = [
+            point
+            for point in air.hourly
+            if datetime.fromisoformat(point.time) <= now
+        ]
+        weather_points = [
+            point
+            for point in weather_result.value
+            if datetime.fromisoformat(point.time) <= now
+        ]
+        joined = self.join_series(air_points, weather_points)
+        return AnalysisWindow(
+            air=air,
+            air_points=air_points,
+            weather_points=weather_points,
+            joined=joined,
+            records=self._records_from_joined(joined),
+            used_fallback=(
+                air_result.used_fallback or weather_result.used_fallback
+            ),
+        )
 
     def _require_engine(self) -> None:
         if karabuk_ai_engine is None:
@@ -248,23 +379,35 @@ class AirAnalysisService:
         ]
 
     def _build_features(
-        self, air: AirCurrentData, weather: List[CurrentWeatherPoint], sample_hours: int
+        self,
+        points: List[AirPoint],
+        weather: List[CurrentWeatherPoint],
+        sample_hours: int,
     ) -> TemporalFeatures:
-        hourly_profile: dict[str, List[Optional[float]]] = {
-            field: [None] * 24 for field in POLLUTANT_FIELDS
+        """14 günlük pencereden zamansal özellikler üretir.
+
+        Saatlik profil, sözleşmedeki gibi saat başına ORTALAMADIR (14
+        günlük pencerede her saat ~14 örnek taşır). Hesaplanmayan
+        korelasyonlar uydurulmaz (boş liste).
+        """
+        hourly_values: dict[str, List[List[float]]] = {
+            field: [[] for _ in range(24)] for field in POLLUTANT_FIELDS
         }
         weekday_values: dict[str, List[float]] = {f: [] for f in POLLUTANT_FIELDS}
         weekend_values: dict[str, List[float]] = {f: [] for f in POLLUTANT_FIELDS}
-        for point in air.last_24h:
+        for point in points:
             local_time = datetime.fromisoformat(point.time)
             target = weekend_values if local_time.weekday() >= 5 else weekday_values
             for field in POLLUTANT_FIELDS:
                 value = getattr(point, field)
                 if value is None:
                     continue
-                if hourly_profile[field][local_time.hour] is None:
-                    hourly_profile[field][local_time.hour] = value
+                hourly_values[field][local_time.hour].append(value)
                 target[field].append(value)
+        hourly_profile: dict[str, List[Optional[float]]] = {
+            field: [_mean(values) for values in hourly_values[field]]
+            for field in POLLUTANT_FIELDS
+        }
         wind_values = [
             point.wind_direction for point in weather
             if point.wind_direction is not None
@@ -273,7 +416,7 @@ class AirAnalysisService:
             hourly_profile=hourly_profile,
             weekday_mean={f: _mean(v) for f, v in weekday_values.items() if v},
             weekend_mean={f: _mean(v) for f, v in weekend_values.items() if v},
-            correlations=[],  # bu aşamada hesaplanmıyor
+            correlations=[],  # hesaplanmıyor; uydurma korelasyon üretilmez
             dominant_wind_direction=_circular_mean_degrees(wind_values),
             sample_hours=sample_hours,
         )
@@ -282,37 +425,42 @@ class AirAnalysisService:
 
     async def get_source_analysis(self) -> Tuple[SourceAnalysisData, bool]:
         self._require_engine()
-        air_result, weather_result, records, used_fallback = await self._collect()
-        air = air_result.value
-        weather = weather_result.value
+        window = await self._collect()
+        records = window.records
         generated_at = _now_iso()
-        quality = self._quality_with_stale_warning(air, used_fallback)
+        quality = self._quality_with_stale_warning(window.air, window.used_fallback)
 
-        if not records:
+        # Sözleşme kuralı: 168 eksiksiz saatin altında sonuç çıkarılmaz.
+        if len(records) < ANALYSIS_MIN_HOURS:
             return (
                 SourceAnalysisData(
                     generated_at=generated_at,
                     disclaimer_tr=DISCLAIMER_TR,
                     insufficient_data=True,
                     hypotheses=self._insufficient_hypotheses(),
-                    features=self._build_features(air, weather, 0),
+                    features=self._build_features(
+                        window.air_points, window.weather_points, len(records)
+                    ),
                     quality=quality,
                     provenance=self._provenance(),
                 ),
-                used_fallback,
+                window.used_fallback,
             )
 
         try:
-            engine_analysis = karabuk_ai_engine.analyze_pollution(records)
+            patterns = karabuk_ai_engine.analyze_hourly_patterns(records)
+            attribution = karabuk_ai_engine.compute_source_attribution(
+                records, patterns
+            )
         except Exception as exc:
             raise AnalysisEngineError("Kaynak analizi hesaplanamadı") from exc
 
-        distribution: dict[str, int] = engine_analysis["distribution"]
-        confidence = CONFIDENCE_MAP.get(engine_analysis["confidence"], "low")
-        clues: list[str] = engine_analysis["clues"]
+        breakdown: dict[str, int] = attribution["breakdown"]
+        confidence = CONFIDENCE_MAP.get(attribution["confidence"], "low")
+        clues: list[str] = attribution["evidence"]
 
         hypotheses = []
-        for tr_key, pct in distribution.items():
+        for tr_key, pct in breakdown.items():
             source_id = SOURCE_ID_MAP[tr_key]
             evidence = [
                 EvidenceItem(
@@ -342,7 +490,7 @@ class AirAnalysisService:
         hypotheses.sort(key=lambda h: h.score if h.score is not None else -1, reverse=True)
 
         # Eski (fallback) veriyle hesaplandıysa güven düzeyini abartma.
-        if used_fallback:
+        if window.used_fallback:
             for hypothesis in hypotheses:
                 hypothesis.confidence = _CONFIDENCE_DOWNGRADE.get(
                     hypothesis.confidence, hypothesis.confidence
@@ -354,21 +502,25 @@ class AirAnalysisService:
                 disclaimer_tr=DISCLAIMER_TR,
                 insufficient_data=False,
                 hypotheses=hypotheses,
-                features=self._build_features(air, weather, len(records)),
+                features=self._build_features(
+                    window.air_points, window.weather_points, len(records)
+                ),
                 quality=quality,
                 provenance=self._provenance(),
             ),
-            used_fallback,
+            window.used_fallback,
         )
 
     # ── Ekran 3: Öncelikli müdahaleler ────────────────────────────
 
     async def get_priorities(self) -> Tuple[PriorityListData, bool]:
         self._require_engine()
-        air_result, weather_result, records, used_fallback = await self._collect()
+        window = await self._collect()
+        records = window.records
         generated_at = _now_iso()
 
-        if not records:
+        # Yetersiz veride müdahale önerisi sıralaması anlamlı değildir.
+        if len(records) < ANALYSIS_MIN_HOURS:
             return (
                 PriorityListData(
                     generated_at=generated_at,
@@ -376,37 +528,45 @@ class AirAnalysisService:
                     insufficient_data=True,
                     provenance=self._provenance(),
                 ),
-                used_fallback,
+                window.used_fallback,
             )
 
         try:
-            engine_analysis = karabuk_ai_engine.analyze_pollution(records)
-            cards = karabuk_ai_engine.prioritize_interventions(engine_analysis)
-            status_label = karabuk_ai_engine.classify_air_quality(records[-1])
+            patterns = karabuk_ai_engine.analyze_hourly_patterns(records)
+            attribution = karabuk_ai_engine.compute_source_attribution(
+                records, patterns
+            )
+            status_info = karabuk_ai_engine.determine_air_status(patterns)
+            interventions, _sensitive_groups = (
+                karabuk_ai_engine.build_interventions_and_groups(
+                    status_info, attribution, patterns
+                )
+            )
         except Exception as exc:
             raise AnalysisEngineError("Müdahale önerileri hesaplanamadı") from exc
 
-        distribution: dict[str, int] = engine_analysis["distribution"]
-        confidence_tr: str = engine_analysis["confidence"]
-        top_pct = max(distribution.values())
-        urgency = URGENCY_BY_STATUS.get(status_label, 0.5)
+        breakdown: dict[str, int] = attribution["breakdown"]
+        confidence_tr: str = attribution["confidence"]
+        top_pct = max(breakdown.values())
+        urgency = URGENCY_BY_STATUS.get(status_info["level"], 0.5)
         evidence_strength = min(1.0, top_pct / 100.0)
 
         actions: List[PriorityAction] = []
-        for index, card in enumerate(cards):
-            source_id = SOURCE_ID_MAP[card["kaynak"]]
-            horizon = "immediate" if card["kolaylik"] == "Hemen yapılabilir" else "long_term"
-            benefit = 0.8 if card["etki"] == "Yüksek" else 0.5
+        for index, card in enumerate(interventions):
+            source_id = SOURCE_NAME_TO_ID.get(card["kaynak"], "unknown")
+            etiket = card["etiket"]
+            horizon = "immediate" if etiket == "Hemen yapılabilir" else "long_term"
+            benefit = _BENEFIT_BY_LABEL.get(etiket, 0.5)
             feasibility = 0.9 if horizon == "immediate" else 0.4
+            # priorityScore doğrudan motorun öncelik puanından (0-100)
+            # 0-1 aralığına ölçeklenir; motor sıralaması korunur.
             priority_score = round(
-                0.35 * benefit + 0.25 * urgency + 0.25 * feasibility
-                + 0.15 * evidence_strength,
-                4,
+                min(1.0, max(0.0, card["oncelik_puani"] / 100.0)), 4
             )
             actions.append(
                 PriorityAction(
                     id=f"action-{index + 1}",
-                    title_tr=card["baslik"],
+                    title_tr=card["oneri"],
                     related_source=source_id,
                     horizon=horizon,
                     evidence_strength=round(evidence_strength, 4),
@@ -415,10 +575,11 @@ class AirAnalysisService:
                     feasibility=feasibility,
                     priority_score=priority_score,
                     rationale_tr=(
-                        f"{SOURCE_LABELS_TR[source_id]} kaynak hipotezi "
-                        f"%{distribution.get(card['kaynak'], 0)} ağırlıkta "
-                        f"(güven: {confidence_tr}). Etki: {card['etki']}, "
-                        f"uygulanabilirlik: {card['kolaylik']}."
+                        f"{SOURCE_LABELS_TR[source_id]} için deneysel kaynak "
+                        f"hipotezi puanı {card['pay_yuzde']} "
+                        f"(güven: {confidence_tr}; emisyon katkı payı değildir). "
+                        f"Etiket: {etiket}; "
+                        f"motor öncelik puanı: {card['oncelik_puani']:g}."
                     ),
                     benefit_note_tr=(
                         "Belirtilen fayda potansiyeldir; kesin yüzdesel "
@@ -435,25 +596,28 @@ class AirAnalysisService:
                 insufficient_data=False,
                 provenance=self._provenance(),
             ),
-            used_fallback,
+            window.used_fallback,
         )
 
     # ── Ekran 6: Belediye raporu ──────────────────────────────────
 
     async def get_report(self) -> Tuple[MunicipalReportData, bool]:
         self._require_engine()
-        air_result, weather_result, records, used_fallback = await self._collect()
-        air = air_result.value
+        window = await self._collect()
+        records = window.records
         generated_at = _now_iso()
 
-        if not records:
+        # Yetersiz veride rapor kesin sonuç yazmaz.
+        if len(records) < ANALYSIS_MIN_HOURS:
             sections = [
                 ReportSection(
                     id="current_status",
                     title_tr="Mevcut Durum",
                     body_tr=(
-                        "Karabük için analiz edilebilir yeterli hava kalitesi "
-                        "verisi bulunamadı; kesin değerlendirme yapılmadı."
+                        "Karabük için analiz penceresinde (son 14 gün) en az "
+                        "168 eksiksiz saatlik veri bulunamadı "
+                        f"(mevcut: {len(records)} saat); kesin değerlendirme "
+                        "yapılmadı."
                     ),
                 ),
                 ReportSection(
@@ -478,29 +642,60 @@ class AirAnalysisService:
                     numbers_verified=True,
                     disclaimer_tr=self._report_disclaimer_tr(),
                 ),
-                used_fallback,
+                window.used_fallback,
             )
 
         try:
-            engine_analysis = karabuk_ai_engine.analyze_pollution(records)
-            interventions = karabuk_ai_engine.prioritize_interventions(engine_analysis)
-            status_label = karabuk_ai_engine.classify_air_quality(records[-1])
-            report_text = karabuk_ai_engine.generate_municipality_report(
-                "Karabük", status_label, engine_analysis, interventions
+            patterns = karabuk_ai_engine.analyze_hourly_patterns(records)
+            attribution = karabuk_ai_engine.compute_source_attribution(
+                records, patterns
+            )
+            status_info = karabuk_ai_engine.determine_air_status(patterns)
+            interventions, _sensitive_groups = (
+                karabuk_ai_engine.build_interventions_and_groups(
+                    status_info, attribution, patterns
+                )
             )
         except Exception as exc:
             raise AnalysisEngineError("Belediye raporu üretilemedi") from exc
 
-        current = air.current
-        distribution: dict[str, int] = engine_analysis["distribution"]
+        # Rapor üretimi ağ çağrısı (Gemini) içerebilir: FastAPI event
+        # loop'unu bloke etmesin diye iş parçacığında ve açık bir zaman
+        # aşımıyla çalıştırılır. Zaman aşımı, API hatası, boş veya geçersiz
+        # yanıtta deterministik şablon rapora geçilir — rapor endpoint'i
+        # bu yüzden hata vermez. API anahtarı yanıta/loga yazılmaz.
+        try:
+            report_text, report_generator = await asyncio.wait_for(
+                asyncio.to_thread(
+                    karabuk_ai_engine.generate_municipality_report_with_status,
+                    city="Karabük",
+                    status_info=status_info,
+                    attribution=attribution,
+                    patterns=patterns,
+                    interventions=interventions,
+                ),
+                timeout=settings.gemini_timeout_seconds,
+            )
+        except Exception:
+            report_text = karabuk_ai_engine.build_fallback_municipality_report(
+                "Karabük", status_info, attribution, interventions
+            )
+            report_generator = "template"
+
+        # Güncel değerler, penceredeki son EKSİKSİZ saatten alınır; veri
+        # saati açıkça belirtilir (hesaplanmamış saat uydurulmaz).
+        current = window.joined[-1][0]
+        breakdown: dict[str, int] = attribution["breakdown"]
+        # Deneysel hipotez puanları: % işareti ve "kaynaklı" kalıbı kullanılmaz
+        # (emisyon katkı payı izlenimi vermemek için).
         distribution_text = ", ".join(
-            f"{SOURCE_LABELS_TR[SOURCE_ID_MAP[key]]} %{pct}"
-            for key, pct in sorted(distribution.items(), key=lambda x: x[1], reverse=True)
+            f"{SOURCE_LABELS_TR[SOURCE_ID_MAP[key]]} {pct} puan"
+            for key, pct in sorted(breakdown.items(), key=lambda x: x[1], reverse=True)
         )
-        uses_gemini = (
-            karabuk_ai_engine.genai is not None
-            and bool(os.getenv("GEMINI_API_KEY"))
-        )
+        # Üretici etiketi GERÇEK kullanımı yansıtır: Gemini'den geçerli metin
+        # alındıysa "gemini"; aksi every durumda (anahtar yok, hata, boş
+        # yanıt, zaman aşımı) şablona düşüldüyse "template".
+        report_is_gemini = report_generator == "gemini"
 
         sections = [
             ReportSection(
@@ -508,9 +703,10 @@ class AirAnalysisService:
                 title_tr="Mevcut Durum",
                 body_tr=(
                     (f"Dikkat: Bu rapor önbellekteki eski veriyle üretildi; "
-                     "güncel durumu yansıtmayabilir. " if used_fallback else "")
-                    + f"Karabük'te hava kalitesi durumu: {status_label}. "
-                    f"Güncel değerler — PM2.5: {_fmt(current.pm2_5)} μg/m³, "
+                     "güncel durumu yansıtmayabilir. " if window.used_fallback else "")
+                    + f"Karabük'te hava kalitesi durumu: {status_info['level']}. "
+                    f"Son eksiksiz veri saati ({current.time}) değerleri — "
+                    f"PM2.5: {_fmt(current.pm2_5)} μg/m³, "
                     f"PM10: {_fmt(current.pm10)} μg/m³, "
                     f"NO₂: {_fmt(current.no2)} μg/m³, "
                     f"SO₂: {_fmt(current.so2)} μg/m³, "
@@ -524,15 +720,17 @@ class AirAnalysisService:
                 id="possible_sources",
                 title_tr="Olası Kaynaklar",
                 body_tr=(
-                    f"Hipotez dağılımı (deneysel puanlar): {distribution_text}. "
-                    f"Güven düzeyi: {engine_analysis['confidence']}. Bu paylar "
-                    "bilimsel olarak doğrulanmış emisyon katkı payları değildir."
+                    f"Deneysel kaynak hipotezi puanları (emisyon katkı payı "
+                    f"değildir): {distribution_text}. "
+                    f"Güven düzeyi: {attribution['confidence']}. Bu puanlar "
+                    "bilimsel olarak doğrulanmış emisyon katkı payları değildir; "
+                    "kesin kaynak tespiti için resmî ölçüm gerekir."
                 ),
             ),
             ReportSection(
                 id="evidence",
                 title_tr="Kanıtlar",
-                body_tr=" ".join(engine_analysis["clues"]),
+                body_tr=" ".join(attribution["evidence"]),
             ),
             ReportSection(
                 id="uncertainties",
@@ -547,8 +745,8 @@ class AirAnalysisService:
                 id="priority_actions",
                 title_tr="Öncelikli Müdahaleler",
                 body_tr="\n".join(
-                    f"- {card['baslik']} (kaynak: {card['kaynak']}, "
-                    f"etki: {card['etki']}, {card['kolaylik']})"
+                    f"- {card['oneri']} (kaynak: {card['kaynak']}, "
+                    f"etiket: {card['etiket']}, motor puanı: {card['oncelik_puani']:g})"
                     for card in interventions[:3]
                 ),
             ),
@@ -560,23 +758,32 @@ class AirAnalysisService:
             ReportSection(
                 id="action_plan",
                 title_tr="Eylem Planı",
-                body_tr=report_text,
+                body_tr=(
+                    # Gemini metnindeki sayılar/iddialar giriş verisiyle
+                    # doğrulanmadığı için açıkça işaretlenir.
+                    "Not: Bu bölüm yapay zekâ (Gemini) tarafından üretildi; "
+                    "metindeki sayılar giriş verisiyle doğrulanmamıştır.\n\n"
+                    if report_is_gemini else ""
+                ) + report_text,
             ),
         ]
 
+        # numbersVerified yalnızca gerçekleştirilen doğrulamayı anlatır:
+        # şablon rapor deterministik olarak giriş verilerinden üretildiği
+        # için sayıları doğrudur (True); Gemini metni doğrulanmadı (False).
         return (
             MunicipalReportData(
                 generated_at=generated_at,
                 sections=sections,
-                generator="gemini" if uses_gemini else "template",
-                numbers_verified=not uses_gemini,
+                generator=report_generator,
+                numbers_verified=not report_is_gemini,
                 disclaimer_tr=self._report_disclaimer_tr(),
             ),
-            used_fallback,
+            window.used_fallback,
         )
 
     @staticmethod
-    def _quality_with_stale_warning(air: AirCurrentData, used_fallback: bool):
+    def _quality_with_stale_warning(air: AirHistoryData, used_fallback: bool):
         """Fallback kullanıldıysa veri eskiliğini quality.warnings'a ekler."""
         if not used_fallback:
             return air.quality

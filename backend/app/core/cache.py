@@ -163,13 +163,24 @@ async def get_cached_weather_current(service: Any) -> CacheResult[Any]:
     )
 
 
-async def get_cached_weather_hourly(service: Any) -> CacheResult[Any]:
-    """Saatlik meteoroloji (TTL 30 dk, fallback 60 dk)."""
+async def get_cached_weather_history(
+    service: Any, start_date: str, end_date: str
+) -> CacheResult[Any]:
+    """Geçmiş saatlik meteoroloji (TTL 60 dk, fallback 24 saat).
+
+    AI analiz penceresi için; anahtar tarih aralığı içerir, böylece
+    farklı pencereler birbirinin verisini paylaşmaz.
+    """
+    key = f"weather:history:{_location_key()}:{start_date}:{end_date}"
+
+    async def fetch() -> Any:
+        return await service.get_hourly_range(start_date, end_date)
+
     return await cache.get_or_fetch(
-        f"weather:hourly:{_location_key()}",
-        ttl_seconds=settings.cache_ttl_weather_hourly,
-        stale_seconds=settings.cache_fallback_current,
-        fetch=service.get_hourly,
+        key,
+        ttl_seconds=settings.cache_ttl_history,
+        stale_seconds=settings.cache_fallback_history,
+        fetch=fetch,
     )
 
 
@@ -180,4 +191,28 @@ async def get_cached_weather_forecast(service: Any) -> CacheResult[Any]:
         ttl_seconds=settings.cache_ttl_weather_hourly,
         stale_seconds=settings.cache_fallback_current,
         fetch=service.get_hourly_forecast,
+    )
+
+
+async def get_cached_region_air_current(
+    service: Any, district_id: str
+) -> CacheResult[Any]:
+    """İlçe bazlı güncel hava kalitesi; /api/regions/compare ile aynı anahtar."""
+    return await cache.get_or_fetch(
+        f"air:current:region:{district_id}",
+        ttl_seconds=settings.cache_ttl_air_current,
+        stale_seconds=settings.cache_fallback_current,
+        fetch=service.get_current,
+    )
+
+
+async def get_cached_region_weather_current(
+    service: Any, district_id: str
+) -> CacheResult[Any]:
+    """İlçe bazlı güncel meteoroloji; /api/regions/compare ile aynı anahtar."""
+    return await cache.get_or_fetch(
+        f"weather:current:region:{district_id}",
+        ttl_seconds=settings.cache_ttl_weather_current,
+        stale_seconds=settings.cache_fallback_current,
+        fetch=service.get_current,
     )

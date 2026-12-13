@@ -1,13 +1,18 @@
 """Sağlık rehberi rotası.
 
-GET /api/health-guidance — Ekran 4: hassas gruplar için EAQI kategorisine
-göre genel, kişiselleştirilmemiş öneriler. İçerik statiktir; mevcut proje
-metinlerinden (lifestyle dış ortam uyarıları ve karabuk_ai_engine
-hassas grup önerileri) derlenmiştir. Yeni tıbbi iddia üretilmez;
-tıbbi tavsiye değildir.
+GET /api/health-guidance — Ekran 4: EAQI kategorisine göre genel, kişiselleştirilmemiş öneriler.
 
-Not: Sözleşmede örneklenen src/components/healthEea.ts dosyası bu depoda
-bulunmuyor; rehber contracts.ts HealthGuidance yapısına göre üretilmiştir.
+İçerik, Avrupa Çevre Ajansı'nın (EEA) "European Air Quality Index" sağlık
+mesajlarından derlenmiştir (kaynak: airindex.eea.europa.eu/AQI/index.html).
+EEA yalnızca İKİ hedef kitle için öneri yayımlar: genel nüfus ve hassas
+nüfus (solunum sorunu olan yetişkin ve çocuklar, kalp rahatsızlığı olan
+yetişkinler). Yaşlılar, astım hastaları veya çocuklar için ayrı resmî
+öneri YOKTUR — bu nedenle gruplara EEA önerisi atfedilmez; her grup,
+EEA'nın kendisine karşılık gelen hedef kitle metnini ve kapsamı açıklayan
+bir notla sunar. Türkçe metinler projenin kendi çevirisidir (frontend
+src/components/healthEea.ts ile birebir aynı aile).
+
+Tıbbi tavsiye değildir; yeni tıbbi iddia üretilmez.
 """
 
 from fastapi import APIRouter
@@ -21,48 +26,75 @@ from app.models.health import (
 
 router = APIRouter(tags=["health-guidance"])
 
-# EAQI kategorisine göre genel dış ortam önerisi — lifestyle servisindeki
-# mevcut _OUTDOOR_WARNINGS metinleriyle aynı içerik.
-_ADVICE_BY_CATEGORY = {
-    "good": "Hava kalitesi iyi; dış ortam aktiviteleri için kısıtlama gerekmiyor.",
-    "fair": "Hava kalitesi orta; hassas gruplar uzun süreli yoğun eforu sınırlayabilir.",
-    "moderate": (
-        "Hava kalitesi hassas gruplar için sağlıksız; çocuklar, yaşlılar ve "
-        "astım/kalp hastaları dış ortamda uzun süreli eforu kısıtlamalı."
-    ),
-    "poor": "Hava kalitesi sağlıksız; dış ortam eforu herkes için sınırlandırılmalı.",
-    "very_poor": (
-        "Hava kalitesi çok sağlıksız; mümkünse içeride kalın, dış efordan kaçının."
-    ),
-    "extremely_poor": (
-        "Hava kalitesi tehlikeli; dış ortam aktivitelerinden kaçınılmalı."
-    ),
+# EEA sağlık mesajları — genel nüfus ve hassas nüfus (Türkçe çeviri,
+# frontend healthEea.ts ile aynı metinler).
+_EEA_GENERAL = {
+    "good": "Hava kalitesi iyi. Her zamanki açık hava etkinliklerinizin "
+    "keyfini çıkarın.",
+    "fair": "Her zamanki açık hava etkinliklerinizin keyfini çıkarın.",
+    "moderate": "Her zamanki açık hava etkinliklerinizin keyfini çıkarın.",
+    "poor": "Gözlerde yanma, öksürük veya boğaz ağrısı gibi belirtiler "
+    "yaşıyorsanız açık havadaki yoğun etkinlikleri azaltmayı düşünün.",
+    "very_poor": "Gözlerde yanma, öksürük veya boğaz ağrısı gibi belirtiler "
+    "yaşıyorsanız açık havadaki yoğun etkinlikleri azaltmayı düşünün.",
+    "extremely_poor": "Açık havada fiziksel aktiviteleri azaltın.",
 }
 
-# Astım/kalp hastaları için ek not — karabuk_ai_engine.build_risk_groups
-# içindeki mevcut öneri metni; kirlilik yüksekken geçerlidir.
-_ASTHMA_HEART_HIGH_NOTE = (
-    "İlaç/reçete tedbirleri hazır tutulmalı; semptomda sağlık birimine "
-    "başvurulmalı."
-)
+_EEA_SENSITIVE = {
+    "good": "Hava kalitesi iyi. Her zamanki açık hava etkinliklerinizin "
+    "keyfini çıkarın.",
+    "fair": "Her zamanki açık hava etkinliklerinizin keyfini çıkarın.",
+    "moderate": "Belirti yaşıyorsanız açık havadaki yoğun etkinlikleri "
+    "azaltmayı düşünün.",
+    "poor": "Özellikle belirti yaşıyorsanız, özellikle açık havada olmak "
+    "üzere fiziksel aktiviteleri azaltmayı düşünün.",
+    "very_poor": "Özellikle belirti yaşıyorsanız, özellikle açık havada "
+    "olmak üzere fiziksel aktiviteleri azaltın.",
+    "extremely_poor": "Açık havada fiziksel aktivitelerden kaçının.",
+}
 
-_HIGH_RISK_CATEGORIES = ("poor", "very_poor", "extremely_poor")
-
-_GROUPS: list[tuple[str, str]] = [
-    ("children", "Çocuklar"),
-    ("elderly", "Yaşlılar"),
-    ("asthma", "Astım hastaları"),
-    ("heart_disease", "Kalp hastaları"),
+# Grup -> EEA hedef kitle eşlemesi. `general`, EEA'nın bu grup için ayrı
+# hassas nüfus tanımı yapmadığını gösterir; kapsamı açıklayan not eklenir.
+# (EEA'nın hassas nüfus tanımı: solunum sorunu olan yetişkin ve çocuklar,
+# kalp rahatsızlığı olan yetişkinler.)
+_GROUPS: list[tuple[str, str, str, str | None]] = [
+    (
+        "children",
+        "Çocuklar",
+        "sensitive",
+        "Not: EEA, yalnızca solunum sorunu olan çocukları hassas nüfus "
+        "sayar; diğer çocuklar için genel nüfus önerisi geçerlidir.",
+    ),
+    (
+        "elderly",
+        "Yaşlılar",
+        "general",
+        "Not: EEA rehberi yaşlıları ayrı bir hassas grup olarak "
+        "belirtmemektedir; genel nüfus önerisi gösterilir.",
+    ),
+    (
+        "asthma",
+        "Astım hastaları",
+        "sensitive",
+        None,
+    ),
+    (
+        "heart_disease",
+        "Kalp hastaları",
+        "sensitive",
+        None,
+    ),
 ]
 
 _REFERENCES = [
     GuidanceReference(
-        title="Dünya Sağlık Örgütü (WHO) — hava kalitesi ve sağlık",
-        url="https://www.who.int",
+        title="Avrupa Çevre Ajansı (EEA) — European Air Quality Index, "
+        "sağlık mesajları",
+        url="https://airindex.eea.europa.eu/AQI/index.html",
     ),
     GuidanceReference(
-        title="Avrupa Çevre Ajansı (EEA) — hava kalitesi",
-        url="https://www.eea.europa.eu",
+        title="Dünya Sağlık Örgütü (WHO) — hava kalitesi ve sağlık",
+        url="https://www.who.int",
     ),
     GuidanceReference(
         title="T.C. Sağlık Bakanlığı",
@@ -71,20 +103,23 @@ _REFERENCES = [
 ]
 
 _DISCLAIMER_TR = (
-    "Bu rehber genel bilgilendirme amaçlıdır; tıbbi tavsiye değildir. "
-    "Öneriler kişiselleştirilmemiştir ve hassas grupları genel olarak ele alır."
+    "Bu rehber, EEA'nın hava kalitesi endeksi sağlık mesajlarından derlenen "
+    "kişiselleştirilmemiş bir bilgilendirmedir; EEA grup bazında ayrı öneri "
+    "yayımlamaz. Tıbbi tavsiye değildir; belirtileriniz kötüleşirse bir "
+    "sağlık kuruluşuna başvurabilirsiniz."
 )
 
 
 def _items() -> list[HealthGuidanceItem]:
     items: list[HealthGuidanceItem] = []
-    for group_id, label_tr in _GROUPS:
-        advice = dict(_ADVICE_BY_CATEGORY)
-        if group_id in ("asthma", "heart_disease"):
-            for category_id in _HIGH_RISK_CATEGORIES:
-                advice[category_id] = (
-                    advice[category_id] + " " + _ASTHMA_HEART_HIGH_NOTE
-                )
+    for group_id, label_tr, audience, scope_note in _GROUPS:
+        base = _EEA_SENSITIVE if audience == "sensitive" else _EEA_GENERAL
+        advice = dict(base)
+        if scope_note:
+            advice = {
+                category: f"{text} {scope_note}"
+                for category, text in advice.items()
+            }
         items.append(
             HealthGuidanceItem(
                 group=group_id,
@@ -99,8 +134,8 @@ def _items() -> list[HealthGuidanceItem]:
 def read_health_guidance() -> HealthGuidanceResponse:
     """Hassas gruplar için EAQI kategorisine göre genel sağlık rehberi.
 
-    Statik içeriktir; resmî istasyon verisine veya ölçüme dayanmaz.
-    Tıbbi tavsiye değildir.
+    EEA sağlık mesajlarına dayalı statik içeriktir; resmî istasyon verisine
+    veya ölçüme dayanmaz. Tıbbi tavsiye değildir.
     """
     return HealthGuidanceResponse(
         ok=True,

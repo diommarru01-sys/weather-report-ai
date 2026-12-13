@@ -20,7 +20,10 @@ from tests.test_air_quality import (
     _sample_payload,
     _weather_payload,
 )
-from tests.test_analysis import _analysis_air_payload, _analysis_weather_payload
+from tests.test_analysis import (
+    _analysis_window_air_payload,
+    _analysis_window_weather_payload,
+)
 
 TTL = 100.0
 STALE = 1000.0
@@ -334,13 +337,27 @@ def test_forecast_fallback_on_timeout(fake_clock):
         assert any("önbellek" in w for w in body["data"]["quality"]["warnings"])
 
 
+def _counting_window_air(counter: dict):
+    def handler(request: httpx.Request) -> httpx.Response:
+        counter["n"] += 1
+        return httpx.Response(200, json=_analysis_window_air_payload(request))
+    return handler
+
+
+def _counting_window_weather(counter: dict):
+    def handler(request: httpx.Request) -> httpx.Response:
+        counter["n"] += 1
+        return httpx.Response(200, json=_analysis_window_weather_payload(request))
+    return handler
+
+
 def test_analysis_and_report_use_shared_cache(fake_clock):
     air_calls = {"n": 0}
     weather_calls = {"n": 0}
 
     _override_dependency(
-        _counting_air_handler(air_calls, _analysis_air_payload),
-        weather_handler=_counting_weather_handler(weather_calls, _analysis_weather_payload),
+        _counting_window_air(air_calls),
+        weather_handler=_counting_window_weather(weather_calls),
     )
     with TestClient(app) as client:
         first = client.get("/api/analysis/sources")
@@ -356,14 +373,16 @@ def test_analysis_and_report_use_shared_cache(fake_clock):
 
 def test_analysis_fallback_downgrades_confidence(fake_clock):
     _override_dependency(
-        _counting_air_handler({"n": 0}, _analysis_air_payload),
-        weather_handler=_counting_weather_handler({"n": 0}, _analysis_weather_payload),
+        _counting_window_air({"n": 0}),
+        weather_handler=_counting_window_weather({"n": 0}),
     )
     with TestClient(app) as client:
         fresh = client.get("/api/analysis/sources")
         assert fresh.status_code == 200
 
-        fake_clock.advance(700)  # TTL doldu, fallback penceresi içinde
+        # Analiz penceresi TTL'i 3600 sn; doldu, fallback penceresi
+        # (86400 sn) içinde.
+        fake_clock.advance(3700)
         _override_dependency(_timeout_handler, weather_handler=_timeout_handler)
         stale = client.get("/api/analysis/sources")
         assert stale.status_code == 200
@@ -384,12 +403,13 @@ def test_analysis_fallback_downgrades_confidence(fake_clock):
 
 def test_report_fallback_marks_stale_data(fake_clock):
     _override_dependency(
-        _counting_air_handler({"n": 0}, _analysis_air_payload),
-        weather_handler=_counting_weather_handler({"n": 0}, _analysis_weather_payload),
+        _counting_window_air({"n": 0}),
+        weather_handler=_counting_window_weather({"n": 0}),
     )
     with TestClient(app) as client:
         assert client.get("/api/report").status_code == 200
-        fake_clock.advance(700)
+        # Analiz penceresi TTL'i 3600 sn; doldu, fallback içinde.
+        fake_clock.advance(3700)
         _override_dependency(_timeout_handler, weather_handler=_timeout_handler)
         stale = client.get("/api/report")
         assert stale.status_code == 200

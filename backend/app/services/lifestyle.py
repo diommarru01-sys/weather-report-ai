@@ -15,9 +15,12 @@ from typing import Any, Optional, Tuple
 from app.core.cache import (
     get_cached_air_current,
     get_cached_air_forecast,
+    get_cached_region_air_current,
+    get_cached_region_weather_current,
     get_cached_weather_current,
     get_cached_weather_forecast,
 )
+from app.services.districts import get_district
 from app.models.common import Provenance
 from app.models.lifestyle import (
     RATING_TR,
@@ -67,13 +70,27 @@ _ACTIVITY_RATINGS: dict[str, dict[str, OutdoorRating]] = {
     },
 }
 
+# EEA (Avrupa Çevre Ajansı) hava kalitesi endeksi genel nüfus önerilerinden
+# derlenmiştir (kaynak: airindex.eea.europa.eu). Backend, /api/health-guidance
+# ile aynı metin ailesini kullanır; çelişki olmaması için buradaki metinler
+# EEA'nın GENEL nüfus için yayımladığı önerilerin Türkçe çevirisidir ve
+# hassas nüfus notu EEA'nın hassas nüfus önerisinden eklenmiştir.
 _OUTDOOR_WARNINGS = {
-    "good": "Hava kalitesi iyi; dış ortam aktiviteleri için kısıtlama gerekmiyor.",
-    "fair": "Hava kalitesi orta; hassas gruplar uzun süreli yoğun eforu sınırlayabilir.",
-    "moderate": "Hava kalitesi hassas gruplar için sağlıksız; çocuklar, yaşlılar ve astım/kalp hastaları dış ortamda uzun süreli eforu kısıtlamalı.",
-    "poor": "Hava kalitesi sağlıksız; dış ortam eforu herkes için sınırlandırılmalı.",
-    "very_poor": "Hava kalitesi çok sağlıksız; mümkünse içeride kalın, dış efordan kaçının.",
-    "extremely_poor": "Hava kalitesi tehlikeli; dış ortam aktivitelerinden kaçınılmalı.",
+    "good": "Hava kalitesi iyi. Her zamanki açık hava etkinliklerinizin "
+    "keyfini çıkarın.",
+    "fair": "Hava kalitesi makul. Her zamanki açık hava etkinliklerinizin "
+    "keyfini çıkarın.",
+    "moderate": "Hava kalitesi orta. Her zamanki açık hava etkinliklerinize "
+    "devam edebilirsiniz; hassas kişiler belirti yaşıyorsa açık havadaki "
+    "yoğun etkinlikleri azaltmayı düşünebilir.",
+    "poor": "Hava kalitesi kötü. Gözlerde yanma, öksürük veya boğaz ağrısı "
+    "gibi belirtiler yaşıyorsanız açık havadaki yoğun etkinlikleri "
+    "azaltmayı düşünün.",
+    "very_poor": "Hava kalitesi çok kötü. Gözlerde yanma, öksürük veya boğaz "
+    "ağrısı gibi belirtiler yaşıyorsanız açık havadaki yoğun etkinlikleri "
+    "azaltmayı düşünün.",
+    "extremely_poor": "Hava kalitesi aşırı kötü. Açık havada fiziksel "
+    "aktiviteleri azaltın.",
 }
 
 _POLLUTION_SCENARIO_NOTE = (
@@ -320,8 +337,36 @@ class LifestyleService:
     async def run_simulation(
         self, request: SimulationRequest
     ) -> Tuple[SimulationResultData, bool]:
-        air_result = await get_cached_air_current(self._air_service)
-        weather_result = await get_cached_weather_current(self._weather_service)
+        # Geriye dönük uyumlu ilçe seçimi: districtId verilirse seçili ilçenin
+        # canlı başlangıç verileri kullanılır (regions compare ile aynı
+        # cache anahtarları → aynı veri tek dış istekle paylaşılır);
+        # verilmezse mevcut Karabük Merkez davranışı sürer.
+        if request.district_id is not None:
+            district = get_district(request.district_id)
+            # Literal tip bilinmeyen kimliği zaten 422'ye düşürür.
+            if district is not None:
+                air_service = self._air_service.for_location(
+                    district["lat"], district["lon"], district["name"]
+                )
+                weather_service = self._weather_service.for_location(
+                    district["lat"], district["lon"], district["name"]
+                )
+                air_result = await get_cached_region_air_current(
+                    air_service, district["id"]
+                )
+                weather_result = await get_cached_region_weather_current(
+                    weather_service, district["id"]
+                )
+            else:  # pragma: no cover — Literal tip koruması
+                air_result = await get_cached_air_current(self._air_service)
+                weather_result = await get_cached_weather_current(
+                    self._weather_service
+                )
+        else:
+            air_result = await get_cached_air_current(self._air_service)
+            weather_result = await get_cached_weather_current(
+                self._weather_service
+            )
         air = air_result.value
         base_weather: CurrentWeatherPoint = weather_result.value.current
         used_fallback = air_result.used_fallback or weather_result.used_fallback

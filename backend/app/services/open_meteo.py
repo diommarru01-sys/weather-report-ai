@@ -103,6 +103,15 @@ def utc_offset_seconds(raw: Mapping[str, Any]) -> int:
     return 3 * 3600  # Europe/Istanbul (UTC+3, yaz saati yok)
 
 
+def istanbul_today() -> date:
+    """Europe/Istanbul takvim gününü döndürür.
+
+    Sunucu yerel saatinin gerisinde olduğu bölgelerde (ör. UTC) gece
+    yarısı sonrasında "bugün"ün yanlış reddedilmesini önler.
+    """
+    return datetime.now(timezone(timedelta(hours=3))).date()
+
+
 def iso_with_offset(timestamp: str, offset_seconds: int) -> str:
     """Yerel ISO zaman damgasına açık UTC offset'i ekler (+03:00 gibi).
 
@@ -148,6 +157,21 @@ class OpenMeteoAirQualityService:
             "past_days": 1,
             "forecast_days": 1,
         }
+
+    def for_location(
+        self, latitude: float, longitude: float, location_name: str
+    ) -> "OpenMeteoAirQualityService":
+        """Aynı HTTP istemcisiyle başka bir konum için servis örneği üretir.
+
+        İlçe bazlı simülasyon için; önbellek anahtarları konumdan bağımsız
+        olarak çağıran tarafça yönetilir.
+        """
+        return OpenMeteoAirQualityService(
+            self._client,
+            latitude=latitude,
+            longitude=longitude,
+            location_name=location_name,
+        )
 
     async def _fetch_raw(
         self, params: Optional[dict[str, Any]] = None
@@ -224,7 +248,7 @@ class OpenMeteoAirQualityService:
         end = self._parse_iso_date(end_date, "end_date")
         if start > end:
             raise OpenMeteoDateRangeError("start_date, end_date'den sonra olamaz")
-        if end > date.today():
+        if end > istanbul_today():
             raise OpenMeteoDateRangeError("end_date gelecekte olamaz")
 
         params: dict[str, Any] = {

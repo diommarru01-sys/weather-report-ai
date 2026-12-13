@@ -113,7 +113,9 @@ class SimulationRequest(BaseModel):
     PM2.5 veya AQI değeri elle girilemez; kirlilik senaryosu motor
     desteklemediği sürece hesaplanmaz. Alan adları girdide hem camelCase
     hem snake_case kabul edilir; bilinmeyen alanlar doğrulama hatası
-    verir (422).
+    verir (422). ``districtId`` geriye dönük uyumlu isteğe bağlı alandır:
+    verilirse seçili ilçenin meteorolojik başlangıç verileri kullanılır;
+    verilmezse Karabük Merkez davranışı sürer.
     """
 
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
@@ -140,6 +142,14 @@ class SimulationRequest(BaseModel):
         le=10,
         validation_alias=AliasChoices("industry_factor", "industryFactor"),
         serialization_alias="industryFactor",
+    )
+    # /api/regions/compare ilçe kimlikleriyle aynı; bilinmeyen → 422.
+    district_id: Optional[Literal[
+        "karabuk-merkez", "safranbolu", "yenice", "eskipazar", "eflani", "ovacik"
+    ]] = Field(
+        default=None,
+        validation_alias=AliasChoices("district_id", "districtId"),
+        serialization_alias="districtId",
     )
 
 
@@ -187,6 +197,8 @@ class RegionWeatherSummary(BaseModel):
         default=None, serialization_alias="windDirection"
     )
     precipitation: Optional[float] = None
+    # Mevcut Open-Meteo verisinden (relative_humidity_2m) alınır; yoksa null.
+    humidity: Optional[float] = None
 
 
 class RegionData(BaseModel):

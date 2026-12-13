@@ -94,6 +94,20 @@ class OpenMeteoWeatherService:
             "timezone": settings.timezone,
         }
 
+    def for_location(
+        self, latitude: float, longitude: float, location_name: str
+    ) -> "OpenMeteoWeatherService":
+        """Aynı HTTP istemcisiyle başka bir konum için servis örneği üretir.
+
+        İlçe bazlı simülasyon için kullanılır.
+        """
+        return OpenMeteoWeatherService(
+            self._client,
+            latitude=latitude,
+            longitude=longitude,
+            location_name=location_name,
+        )
+
     async def _fetch_raw(self, params: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         """API'ye istek gönderir ve ham sözlüğü döndürür (open_meteo yaklaşımı).
 
@@ -208,27 +222,26 @@ class OpenMeteoWeatherService:
                 "Open-Meteo yanıtında beklenmeyen alan yapısı"
             ) from exc
 
-    async def get_hourly(self, hours: int = 24) -> list[CurrentWeatherPoint]:
-        """Son N saat için saatlik meteoroloji serisi (kronolojik, model verisi).
+    async def get_hourly_range(
+        self, start_date: str, end_date: str
+    ) -> list[CurrentWeatherPoint]:
+        """Belirtilen tarih aralığı için saatlik meteoroloji serisi.
 
-        AI analiz katmanının ihtiyaç duyduğu saatlik sıcaklık/rüzgâr
-        verisini sağlar. Eksik değerler None olarak taşınır.
+        AI analiz katmanının 14 günlük penceresi için eklendi. Open-Meteo
+        Forecast API'nin ``start_date``/``end_date`` parametreleriyle
+        geçmiş model analizi döner; gelecek saatler (varsa) çağıran
+        tarafça elenir. Eksik değerler None olarak taşınır.
         """
         params: dict[str, Any] = {
             "latitude": self._latitude,
             "longitude": self._longitude,
-            "current": "temperature_2m",  # güncel saat kesiti için
             "hourly": ",".join(_FIELD_MAP),
             "timezone": settings.timezone,
-            "past_days": 1,
-            "forecast_days": 1,
+            "start_date": start_date,
+            "end_date": end_date,
         }
         raw = await self._fetch_raw(params)
         try:
-            current_raw = raw.get("current")
-            cutoff: Optional[str] = None
-            if isinstance(current_raw, dict):
-                cutoff = current_raw.get("time")
             hourly_raw = raw.get("hourly")
             if not isinstance(hourly_raw, dict):
                 raise OpenMeteoDataError("Yanıtta 'hourly' bölümü eksik")
@@ -243,8 +256,6 @@ class OpenMeteoWeatherService:
             for index, timestamp in enumerate(times):
                 if not isinstance(timestamp, str):
                     continue
-                if cutoff is not None and timestamp > cutoff:
-                    break
                 point_kwargs: dict[str, Optional[float]] = {}
                 for om_name, model_name in _FIELD_MAP.items():
                     values = columns[om_name]
@@ -260,7 +271,7 @@ class OpenMeteoWeatherService:
                         time=iso_with_offset(timestamp, offset), **point_kwargs
                     )
                 )
-            return points[-hours:]
+            return points
         except OpenMeteoDataError:
             raise
         except (KeyError, TypeError, ValueError) as exc:
