@@ -91,3 +91,9 @@ Simülasyon artık altı ilçeden birini hedefler; her ilçenin girdileri bağı
 - GPT yalnızca seçilen ilçenin **varsayımsal senaryosunu** yorumlar. İlçe sınırları boyunca kesin kirlilik yayılımı, komşu ilçelere etki, doğrulanmamış AQI, emisyon payı veya gelecek konsantrasyonu üretmez. (Frontend "yayılım / komşu ilçe / ilçe sınırı" ifadelerini ek olarak işaretler.)
 - Senaryo AQI'sı: backend **doğrulanmış** bir senaryo AQI değeri üretmedikçe harita yalnızca canlı model rengini gösterir. Üretirse önerilen alanlar (yanıt `data` içinde, hepsi null olabilir): `scenarioEaqi: number|null`, `scenarioEaqiCategoryId: EaqiCategoryId|null`, `scenarioEaqiMethodTr: string` (yöntem açıklaması), `provenance.origin = "simulation"`. Frontend bu alanlar gelene kadar ilçeyi yeniden renklendirmez.
 - `POST /api/simulation` (meteorolojik) ilçe parametresi almaz ve baz hava durumunu il merkezinden alır; frontend 3 hava alanını seçilen ilçenin kendi canlı değerleriyle açıkça gönderir. İlçe bazlı `baseline` için backend'in bu uca `districtId` eklemesi önerilir.
+
+
+## Güncelleme (backend f5f1386)
+Aşağıdaki "önerilen/backend'de yok" ifadeleri geçersizdir: backend `district` nesnesini (id, nameTr, coordinates ±0.01° doğrulama, sameGridWith),
+14 anahtarlı `input`'u ve `baseline.humidity`'yi kabul eder. `POST /api/simulation` isteğe bağlı `districtId` alır (ilçenin kendi hava durumu);
+kirletici alanlarını **kabul etmez**. `GET /api/regions/compare` `weather.humidity` döndürür. Senaryo haritası için bkz. `docs/scenario-aqi-method.md`.

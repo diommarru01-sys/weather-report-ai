@@ -466,16 +466,10 @@ export interface SimulationRequest {
   trafficFactor?: number; // 0..10 — backend yalnızca kaydeder, hesaplamaz (arayüzde kullanılmaz)
   industryFactor?: number; // 0..10 — idem
   /**
-   * ÖNERİLEN (backend'de YOK; bugünkü backend `extra="forbid"` ile 422 verir): manuel kirletici konsantrasyonları, µg/m³.
-   * Yalnızca senaryo AQI'si hesaplatmak için; frontend bunları SADECE kullanıcı bir kirleticiyi değiştirdiyse gönderir,
-   * 422 gelirse bunlarsız yeniden dener. Ayrıntı: docs/scenario-aqi-method.md
+   * Backend @f5f1386: verilirse seçili ilçenin meteorolojik başlangıç verileri kullanılır; yoksa Karabük Merkez.
+   * Kirletici alanları KABUL EDİLMEZ (extra="forbid" → 422); kirleticiler için POST /api/simulation/scenario kullanılır.
    */
-  pm2_5?: number;
-  pm10?: number;
-  no2?: number;
-  so2?: number;
-  co?: number;
-  o3?: number;
+  districtId?: DistrictId;
 }
 
 export interface SimulationResult {
@@ -492,14 +486,6 @@ export interface SimulationResult {
   pollutionScenario: null;
   pollutionScenarioNoteTr: string;
   provenance: Provenance[];
-  /**
-   * ÖNERİLEN (backend'de YOK): backend'in hesapladığı DOĞRULANMIŞ senaryo EU AQI'sı. Yoksa/null ise arayüz
-   * "Senaryo AQI'si bekleniyor" der; canlı AQI senaryo sonucu gibi gösterilmez. GPT bu değeri HESAPLAMAZ.
-   */
-  scenarioEaqi?: number | null;
-  scenarioEaqiCategoryId?: EaqiCategoryId | null;
-  scenarioEaqiMethodTr?: string;
-  scenarioEaqiNotesTr?: string[];
 }
 
 /** GET /api/air/history?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD */
@@ -553,7 +539,7 @@ export interface SimulationInput {
 export interface SimulationAnalysisRequest {
   contractVersion: string;
   language: "tr";
-  /** Hedef ilçe (v2, ÖNERİLEN): GPT yalnızca bu ilçenin varsayımsal senaryosunu yorumlar. */
+  /** Hedef ilçe (backend @f5f1386 doğrular: kimlik + koordinatlar güvenilir ilçe listesiyle ±0.01° eşleşmeli → aksi 422). */
   district: { id: DistrictId; nameTr: string; coordinates: { lat: number; lon: number }; sameGridWith: string[] };
   input: SimulationInput;
   /** Senaryonun dayandığı gerçek (model) veri; GPT'nin sayı uydurmaması için gönderilir. */
@@ -580,7 +566,7 @@ export interface SimulationAnalysisResponse {
   contractVersion: string;
   generatedAt: ISODateTime;
   inputEcho: SimulationInput;
-  /** v2 (ÖNERİLEN): isteğin ilçesi aynen geri verilir; farklıysa arayüz yanıtı göstermez. */
+  /** Backend'in doğruladığı ilçe; farklıysa arayüz yanıtı göstermez. */
   district?: { id: DistrictId; nameTr: string };
   generator: { provider: "openai"; model: string };
   summaryTr: string;
@@ -591,6 +577,11 @@ export interface SimulationAnalysisResponse {
   /** Metindeki sayıların girdiyle doğrulandığı; false ise arayüz uyarı gösterir. */
   numbersVerified: boolean;
   disclaimerTr: string;
+  /** Deterministik senaryo değerlendirmesi (GPT'den bağımsız); bkz. ScenarioAssessment. */
+  scenarioEaqi?: number | null;
+  scenarioEaqiCategoryId?: EaqiCategoryId | null;
+  scenarioEaqiMethodTr?: string;
+  scenarioIndicator?: ScenarioIndicator | null;
   provenance: Provenance[];
 }
 
@@ -608,8 +599,8 @@ export interface RegionData {
   current: AirPoint | null;
   eaqiCategoryId: EaqiCategoryId | null;
   eaqiCategoryLabelTr: string | null;
-  /** Backend'in bölge meteoroloji özeti: nem YOK. */
-  weather: HourWeatherCompact | null;
+  /** Backend'in bölge meteoroloji özeti; `humidity` backend @f5f1386 ile eklendi (yoksa null). */
+  weather: (HourWeatherCompact & { humidity: number | null }) | null;
   /** Aynı Open-Meteo model hücresini paylaşan diğer ilçelerin adları. */
   sameGridWith: string[];
   provenance: Provenance[];
@@ -620,5 +611,49 @@ export interface RegionComparison {
   generatedAt: ISODateTime;
   regions: RegionData[];
   noteTr: string;
+  provenance: Provenance[];
+}
+
+/* ═════════════════════════════════════════════════════════════════════════
+ * POST /api/simulation/scenario — backend @f5f1386 (models/scenario_assessment.py, models/simulation_analysis.py).
+ * GPT'den bağımsız, deterministik senaryo değerlendirmesi.
+ * ═════════════════════════════════════════════════════════════════════════ */
+
+/** Deneysel senaryo göstergesi — GERÇEK EAQI DEĞİLDİR (`isEaqi` her zaman false). */
+export interface ScenarioIndicator {
+  available: boolean;
+  /** 0–5 deneysel seviye; EAQI kategorisi değildir. */
+  level: number;
+  /** Deneysel seviye adı ("… (deneysel)"); EAQI kategori adlarından bilerek farklıdır. */
+  levelTr: string;
+  /** 0–100 ölçeğinde bant alt sınırı (0/20/40/60/80/100); EAQI değeri DEĞİLDİR. */
+  value: number | null;
+  worstPollutant: Pollutant | null;
+  /** Kirletici bazında deneysel seviye (0–5); yalnızca verisi olan kirleticiler. */
+  pollutantLevels: Partial<Record<Pollutant, number>>;
+  methodTr: string;
+  isEaqi: false;
+}
+
+export interface ScenarioAssessmentRequest {
+  contractVersion: string;
+  language: "tr";
+  input: SimulationInput;
+  /** district ve localResult GEREKMEZ (backend extra="forbid"). */
+  baseline: SimulationAnalysisRequest["baseline"];
+}
+
+export interface ScenarioAssessment {
+  contractVersion: string;
+  generatedAt: ISODateTime;
+  inputEcho: SimulationInput;
+  /**
+   * Doğrulanmış senaryo EAQI'sı. Backend yalnızca kirletici DEĞİŞTİRİLMEDİYSE (canlı model EAQI'si) doldurur;
+   * manuel kirletici varken null (tek saatlik değerler standart ortalama sürelerinin yerine geçemez).
+   */
+  scenarioEaqi: number | null;
+  scenarioEaqiCategoryId: EaqiCategoryId | null;
+  scenarioEaqiMethodTr: string;
+  scenarioIndicator: ScenarioIndicator;
   provenance: Provenance[];
 }

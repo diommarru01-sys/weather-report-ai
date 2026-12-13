@@ -7,17 +7,19 @@ import { GeoJSON, MapContainer, TileLayer, useMap } from "react-leaflet";
 import type { DistrictId, RegionData } from "@/lib/contracts";
 import districts from "@/data/karabuk-districts.geo.json";
 import { NO_DATA_COLOR, regionColor } from "../regions";
+import type { ScenarioView } from "../scenario";
 
 type Props = {
   byId: Partial<Record<DistrictId, RegionData>>;
   selectedId: DistrictId | null;
   onSelect: (id: DistrictId) => void;
   /**
-   * Simulation overlay per district. "ready": fill + label come from the backend's scenario AQI.
-   * "pending": neutral fill and "Senaryo AQI'si bekleniyor" (the live AQI is NOT shown as a scenario result).
+   * Simulation overlay per district (backend scenario assessment). "eaqi": validated scenario EAQI in the EU AQI colours;
+   * "indicator": EXPERIMENTAL level on its own indigo scale, labelled "Senaryo: N/100" (never "AQI");
+   * "loading"/"error"/"unavailable": neutral fill — the live AQI is NOT shown as a scenario result.
    * Districts without an entry keep their live colour and value.
    */
-  scenario?: Partial<Record<DistrictId, { state: "ready"; eaqi: number; color: string } | { state: "pending" }>>;
+  scenario?: Partial<Record<DistrictId, ScenarioView>>;
   /** "live": thick selection frame (unchanged). "simulation": thin selection frame only. */
   variant?: "live" | "simulation";
   heightClass?: string;
@@ -74,17 +76,22 @@ export default function DistrictMap({ byId, selectedId, onSelect, scenario, vari
         const r = byId[id];
         const sc = scenario?.[id];
         const liveColor = regionColor(r);
-        const color = sc ? (sc.state === "ready" ? sc.color : PENDING_FILL) : liveColor;
+        const scColor = !sc ? liveColor : sc.state === "eaqi" || sc.state === "indicator" ? sc.color : sc.state === "loading" ? PENDING_FILL : NO_DATA_COLOR;
+        const color = scColor;
         const noData = !sc && liveColor === NO_DATA_COLOR;
         const selected = selectedId === id;
         const eaqi = r?.current?.eaqi;
         const name = f.properties.nameTr;
-        const label = sc
-          ? sc.state === "ready"
+        const label = !sc
+          ? `<strong>${name}</strong><br>${noData || eaqi == null ? "Veri yok" : `AQI ${Math.round(eaqi)}`}`
+          : sc.state === "eaqi"
             ? `<strong>${name}</strong><br>Senaryo AQI ${Math.round(sc.eaqi)}`
-            : `<strong>${name}</strong><br><small>Senaryo AQI'si<br>bekleniyor</small>`
-          : `<strong>${name}</strong><br>${noData || eaqi == null ? "Veri yok" : `AQI ${Math.round(eaqi)}`}`;
-        const sig = `${id}|${color}|${selected}|${variant}|${sc ? (sc.state === "ready" ? sc.eaqi : "p") : eaqi ?? "n"}`;
+            : sc.state === "indicator"
+              ? `<strong>${name}</strong><br>Senaryo: ${sc.value == null ? "—" : Math.round(sc.value)}/100<br><small>deneysel, AQI değil</small>`
+              : sc.state === "loading"
+                ? `<strong>${name}</strong><br><small>Senaryo<br>hesaplanıyor…</small>`
+                : `<strong>${name}</strong><br><small>Senaryo<br>alınamadı</small>`;
+        const sig = `${id}|${color}|${selected}|${variant}|${label}`;
         return (
           <GeoJSON
             key={sig}
@@ -93,7 +100,7 @@ export default function DistrictMap({ byId, selectedId, onSelect, scenario, vari
               color: selected ? "#22d3ee" : "#e8f0ff",
               weight: selected ? (variant === "simulation" ? 2.5 : 4) : 1.5,
               fillColor: color,
-              fillOpacity: noData ? 0.25 : sc ? (sc.state === "ready" ? 0.7 : 0.4) : 0.45,
+              fillOpacity: noData || (sc && (sc.state === "error" || sc.state === "unavailable")) ? 0.25 : sc ? (sc.state === "loading" ? 0.35 : 0.7) : 0.45,
             })}
             onEachFeature={(_, layer) => {
               layer.bindTooltip(label, { permanent: true, direction: "center", className: "nefes-district-label" });

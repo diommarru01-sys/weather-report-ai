@@ -5,6 +5,7 @@ import type { ComponentProps } from "react";
 import { EAQI_CATEGORIES, type DistrictId } from "@/lib/contracts";
 import { ErrorBox, ProvenanceList, formatTime } from "../Banners";
 import { DISTRICTS, NO_DATA_COLOR, regionColor, useRegions } from "../regions";
+import { EXPERIMENTAL_SCALE } from "../scenario";
 import { Alert, Badge, Chip } from "../ui";
 
 // Leaflet touches `window`: client only.
@@ -13,8 +14,12 @@ const DistrictMap = dynamic(() => import("./DistrictMap"), {
   loading: () => <div className="h-80 animate-pulse rounded-xl bg-ink-800 sm:h-[28rem]" />,
 });
 
+const chipColor = (v: NonNullable<ComponentProps<typeof DistrictMap>["scenario"]>[DistrictId] | undefined) =>
+  !v ? undefined : v.state === "eaqi" || v.state === "indicator" ? v.color : v.state === "loading" ? "#8b7fd8" : NO_DATA_COLOR;
+
 export function DistrictLegend({ simulation = false }: { simulation?: boolean }) {
   return (
+    <div className="space-y-1.5">
     <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-fg-soft" aria-label="EU AQI renk skalası">
       {EAQI_CATEGORIES.map((c) => (
         <li key={c.id} className="flex items-center gap-1.5">
@@ -26,13 +31,22 @@ export function DistrictLegend({ simulation = false }: { simulation?: boolean })
         <span className="inline-block h-3 w-5 rounded-sm opacity-60" style={{ background: NO_DATA_COLOR }} aria-hidden />
         Veri yok
       </li>
-      {simulation && (
-        <li className="flex items-center gap-1.5">
-          <span className="inline-block h-3 w-5 rounded-sm opacity-60" style={{ background: "#8b7fd8" }} aria-hidden />
-          Senaryo AQI&apos;si bekleniyor
-        </li>
-      )}
     </ul>
+    {simulation && (
+      <div>
+        <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-fg-soft" aria-label="Deneysel senaryo göstergesi skalası">
+          <li className="font-semibold text-violet-signal">Deneysel senaryo göstergesi (AQI değil):</li>
+          {EXPERIMENTAL_SCALE.map((c) => (
+            <li key={c.level} className="flex items-center gap-1.5">
+              <span className="inline-block h-3 w-5 rounded-sm" style={{ background: c.color }} aria-hidden />
+              {c.level} · {c.labelTr}
+            </li>
+          ))}
+        </ul>
+        <p className="mt-1 text-[11px] text-fg-mute">Harita yazısı &ldquo;Senaryo: N/100&rdquo; bu deneysel göstergenin bant alt sınırıdır; gerçek EU AQI değeri veya sağlık riski değildir. Canlı AQI renkleri (üstteki skala) yalnızca canlı model verisi içindir.</p>
+      </div>
+    )}
+    </div>
   );
 }
 
@@ -59,7 +73,7 @@ export function DistrictMapPanel({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         {mode === "live" ? <Badge tone="cyan">canlı model verisi haritası</Badge> : <Badge tone="violet">simülasyon haritası · hedef ilçeyi seçin</Badge>}
-        {mode === "simulation" && <span className="text-xs text-fg-mute">Değiştirilmemiş ilçeler canlı model rengini taşır. Kirleticisi değiştirilen ilçe, backend geçerli bir senaryo AQI&apos;sı döndürünce o renge boyanır; o zamana kadar &ldquo;Senaryo AQI&apos;si bekleniyor&rdquo; yazar. İnce açık çerçeve seçili ilçedir.</span>}
+        {mode === "simulation" && <span className="text-xs text-fg-mute">Değiştirilmemiş ilçeler canlı model rengini taşır. Kirleticisi değiştirilen ilçe, backend&apos;in deneysel senaryo göstergesine göre (ayrı, indigo skala) boyanır ve &ldquo;Senaryo: N/100&rdquo; yazar. İnce açık çerçeve seçili ilçedir.</span>}
       </div>
 
       {!reg.available && <Alert tone="amber" role="status" title="Canlı backend gerekli.">İlçe bazlı değerler yalnızca canlı backend&apos;den gelir; örnek değer üretilmez. Sınırlar gösterilir, ilçeler gri kalır.</Alert>}
@@ -71,7 +85,7 @@ export function DistrictMapPanel({
 
       <div className="flex flex-wrap gap-2" role="group" aria-label="İlçe seçimi">
         {DISTRICTS.map((d) => (
-          <Chip key={d.id} active={selectedId === d.id} color={scenario?.[d.id] ? (scenario[d.id]!.state === "ready" ? (scenario[d.id] as { color: string }).color : "#8b7fd8") : regionColor(reg.byId[d.id])} onClick={() => onSelect(d.id)}>
+          <Chip key={d.id} active={selectedId === d.id} color={chipColor(scenario?.[d.id]) ?? regionColor(reg.byId[d.id])} onClick={() => onSelect(d.id)}>
             {d.nameTr}
             {modifiedIds?.has(d.id) ? " ✎" : ""}
           </Chip>

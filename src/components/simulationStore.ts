@@ -10,12 +10,12 @@
 import { useSyncExternalStore } from "react";
 import type {
   EaqiCategoryId, ISODateTime, HourWeatherCompact, OutdoorActivity, Pollutant,
-  DistrictId, SimulationAnalysisRequest, SimulationAnalysisResponse, SimulationInput, SimulationRequest, SimulationResult,
+  DistrictId, ScenarioAssessment, ScenarioAssessmentRequest, SimulationAnalysisRequest, SimulationAnalysisResponse, SimulationInput, SimulationRequest, SimulationResult,
 } from "@/lib/contracts";
 import { CONTRACT_VERSION } from "@/lib/contracts";
 import { ApiFailure, apiPost } from "./api/client";
 import { POLLUTANT_NAMES } from "./pollutantInfo";
-import { InvalidShape, normalizeAnalysis, normalizeSimulation } from "./api/normalize";
+import { InvalidShape, normalizeAnalysis, normalizeScenario, normalizeSimulation } from "./api/normalize";
 
 export type NumKey =
   | "temperature" | "humidity" | "windSpeed" | "windDirection" | "precipitation"
@@ -80,6 +80,8 @@ export interface DistrictSim {
   /** Increments on every input change; async results from an older version are dropped. */
   version: number;
   local: Async<SimulationResult>;
+  /** Deterministic map assessment (POST /api/simulation/scenario); independent of GPT and of the local weather run. */
+  scenario: Async<ScenarioAssessment>;
   analysis: Async<SimulationAnalysisResponse>;
   /** True when a result existed and was cleared because inputs changed. */
   cleared: boolean;
@@ -87,7 +89,7 @@ export interface DistrictSim {
 interface State { selected: DistrictId; districts: Partial<Record<DistrictId, DistrictSim>> }
 
 const idle = { status: "idle", data: null, error: null } as const;
-const blank = (version = 0): DistrictSim => ({ raw: {}, activity: "default", preset: null, version, local: idle, analysis: idle, cleared: false });
+const blank = (version = 0): DistrictSim => ({ raw: {}, activity: "default", preset: null, version, local: idle, scenario: idle, analysis: idle, cleared: false });
 
 let state: State = { selected: "karabuk-merkez", districts: {} };
 const listeners = new Set<() => void>();
@@ -121,7 +123,7 @@ export const selectDistrict = (id: DistrictId) => { if (id !== state.selected) c
 function invalidate(id: DistrictId, patch: Partial<DistrictSim>) {
   const cur = get(id);
   const had = cur.local.data != null || cur.analysis.data != null || cur.local.status === "loading" || cur.analysis.status === "loading" || cur.cleared;
-  put(id, { ...cur, ...patch, version: cur.version + 1, local: idle, analysis: idle, cleared: had });
+  put(id, { ...cur, ...patch, version: cur.version + 1, local: idle, scenario: idle, analysis: idle, cleared: had });
 }
 
 export const setField = (k: NumKey, v: string) => { const id = state.selected; invalidate(id, { raw: { ...get(id).raw, [k]: v }, preset: null }); };
@@ -156,48 +158,49 @@ export function buildInput(s: Pick<DistrictSim, "raw" | "activity">, base: Parti
 const msg = (e: unknown) => (e instanceof ApiFailure || e instanceof InvalidShape ? e.message : "Beklenmeyen bir hata oluştu.");
 
 /**
- * Deterministic what-if for ONE district. /api/simulation has no district parameter and takes its unedited weather
- * from the province centre, so the three weather fields are sent explicitly from the district's own baseline.
- * Manual pollutant values are sent ONLY if the user changed a pollutant (proposed fields, see docs/scenario-aqi-method.md);
- * if the backend rejects them (HTTP 422) the call is repeated without them and flagged `unavailable`.
+ * Deterministic weather what-if for ONE district (POST /api/simulation with `districtId`: the backend then uses that
+ * district's own baseline weather). Only the weather fields the user changed are sent. Pollutants are NOT accepted by
+ * this endpoint (422) — they go to runScenario.
  */
-export async function runLocal(
-  id: DistrictId,
-  input: SimulationInput,
-  baseWeather: Partial<Record<"temperature" | "windSpeed" | "precipitation", number | null>>,
-  baseAir: Partial<Record<Pollutant, number | null>>,
-) {
-  const body: SimulationRequest = {};
-  for (const k of ["temperature", "windSpeed", "precipitation"] as const) {
-    const val = input[k] ?? baseWeather[k] ?? null;
-    if (val != null) body[k] = val;
-  }
-  const withAir: SimulationRequest = { ...body };
-  const sendsAir = POLLUTANT_KEYS.some((k) => input[k] != null);
-  if (sendsAir) for (const k of POLLUTANT_KEYS) {
-    const val = input[k] ?? baseAir[k] ?? null;
-    if (val != null) withAir[k] = val;
-  }
+export async function runLocal(id: DistrictId, input: SimulationInput) {
+  const body: SimulationRequest = { districtId: id };
+  for (const k of ["temperature", "windSpeed", "precipitation"] as const) if (input[k] != null) body[k] = input[k]!;
   const v = get(id).version;
   put(id, { ...get(id), local: { status: "loading", data: null, error: null }, cleared: false });
   let next: Async<SimulationResult>;
   try {
-    let r;
-    let unavailable = false;
-    try {
-      r = await apiPost<SimulationResult>("/api/simulation", withAir);
-    } catch (e) {
-      if (sendsAir && e instanceof ApiFailure && e.status === 422) {
-        r = await apiPost<SimulationResult>("/api/simulation", body); // backend does not know the pollutant fields yet
-        unavailable = true;
-      } else throw e;
-    }
-    next = { status: "ok", data: normalizeSimulation(r.data as SimulationResult), error: null, usedFallback: r.usedFallback, unavailable };
+    const r = await apiPost<SimulationResult>("/api/simulation", body);
+    next = { status: "ok", data: normalizeSimulation(r.data as SimulationResult), error: null, usedFallback: r.usedFallback };
   } catch (e) {
     next = { status: "error", data: null, error: msg(e) };
   }
   if (v === get(id).version) put(id, { ...get(id), local: next }); // else: this district's inputs changed meanwhile → drop
 }
+
+/**
+ * Map assessment for ONE district (POST /api/simulation/scenario). Called automatically (debounced) by the panel after a
+ * pollutant change or preset; never by GPT. Stale responses (inputs changed meanwhile) are dropped by the version guard.
+ */
+export async function runScenario(id: DistrictId, input: SimulationInput, baseline: Baseline) {
+  const v = get(id).version;
+  const req: ScenarioAssessmentRequest = { contractVersion: CONTRACT_VERSION, language: "tr", input, baseline };
+  put(id, { ...get(id), scenario: { status: "loading", data: null, error: null } });
+  let next: Async<ScenarioAssessment>;
+  try {
+    const r = await apiPost<ScenarioAssessment>("/api/simulation/scenario", req);
+    next = { status: "ok", data: normalizeScenario(r.data as ScenarioAssessment), error: null, usedFallback: r.usedFallback };
+  } catch (e) {
+    next = e instanceof ApiFailure && (e.status === 404 || e.status === 405)
+      ? { status: "error", data: null, unavailable: true, error: "Senaryo uç noktası (POST /api/simulation/scenario) bu backend'de bulunamadı." }
+      : e instanceof ApiFailure && e.status === 422
+        ? { status: "error", data: null, error: "Backend senaryo isteğini reddetti (HTTP 422): değerler kabul edilen aralığın dışında veya şema uyumsuz." }
+        : { status: "error", data: null, error: msg(e) };
+  }
+  if (v === get(id).version) put(id, { ...get(id), scenario: next });
+}
+
+/** Re-request the scenario after an error (same inputs, same version). */
+export const retryScenario = (id: DistrictId, input: SimulationInput, baseline: Baseline) => runScenario(id, input, baseline);
 
 export interface DistrictRef { id: DistrictId; nameTr: string; coordinates: { lat: number; lon: number }; sameGridWith: string[] }
 
@@ -218,7 +221,7 @@ export async function analyzeScenario(district: DistrictRef, input: SimulationIn
     next = e instanceof ApiFailure && (e.status === 404 || e.status === 405)
       ? { status: "error", data: null, unavailable: true, error: "Yapay zekâ analiz uç noktası (POST /api/simulation/analyze) backend'de bulunamadı. Girdiler gönderilmeye hazır; sonuç üretilmedi." }
       : e instanceof ApiFailure && e.status === 422
-        ? { status: "error", data: null, error: "Backend isteği reddetti (HTTP 422). Alan şeması uyumsuz olabilir: 13 değişkenli SimulationInput ve `district` alanı henüz backend'de kabul edilmiyor olabilir (docs/simulation-analyze-contract.md)." }
+        ? { status: "error", data: null, error: "Backend isteği reddetti (HTTP 422). Alan şeması uyumsuz olabilir: ilçe koordinatları güvenilir ilçe listesiyle uyuşmuyor veya değerler kabul edilen aralığın dışında olabilir." }
         : { status: "error", data: null, error: msg(e) };
   }
   if (v === get(id).version) put(id, { ...get(id), analysis: next });

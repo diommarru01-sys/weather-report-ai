@@ -17,7 +17,7 @@ const nums = (x: unknown, out: Set<number> = new Set()): Set<number> => {
  * The contract forbids GPT from producing unverified AQI, emission shares or future concentrations.
  */
 export function unverifiedClaims(d: SimulationAnalysisResponse, req: SimulationAnalysisRequest | undefined): string[] {
-  const allowed = nums(req ?? {});
+  const allowed = nums([req ?? {}, d.scenarioEaqi, d.scenarioIndicator ?? {}]);
   const texts = [d.summaryTr, ...d.impacts.map((i) => i.textTr), ...d.assumptionsTr, ...d.uncertaintiesTr, ...d.recommendationsTr];
   const found = new Set<string>();
   for (const t of texts) {
@@ -60,7 +60,7 @@ export function AnalysisCards() {
     <div className="space-y-3" aria-live="polite">
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="violet">yapay zekâ senaryo analizi — simülasyon</Badge>
-        <Badge tone="cyan">hedef ilçe: {districtName}</Badge>
+        <Badge tone="cyan">hedef ilçe: {d.district?.nameTr ?? districtName}</Badge>
         <Badge tone="neutral">{d.generator.provider} · {d.generator.model}</Badge>
         <Badge tone={d.numbersVerified ? "green" : "amber"}>{d.numbersVerified ? "sayılar doğrulandı" : "sayılar doğrulanamadı"}</Badge>
       </div>

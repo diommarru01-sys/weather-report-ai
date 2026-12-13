@@ -1,4 +1,4 @@
-import type { AirHistory, AirPoint, AirQualityForecast, LifestyleCurrent, MunicipalReport, RegionComparison, OutdoorHours, PriorityList, SimulationAnalysisResponse, SimulationResult, SourceAnalysis } from "@/lib/contracts";
+import type { AirHistory, AirPoint, AirQualityForecast, LifestyleCurrent, MunicipalReport, RegionComparison, ScenarioAssessment, OutdoorHours, PriorityList, SimulationAnalysisResponse, SimulationResult, SourceAnalysis } from "@/lib/contracts";
 import type { CurrentAir } from "./types";
 
 const HAS_OFFSET = /(Z|[+-]\d{2}:\d{2})$/;
@@ -89,4 +89,10 @@ export function normalizeRegions(raw: RegionComparison): RegionComparison {
     ...raw,
     regions: raw.regions.map((r) => ({ ...r, sameGridWith: isArr(r.sameGridWith) ? r.sameGridWith : [], provenance: isArr(r.provenance) ? r.provenance : [], current: r.current ? { ...r.current, time: fix(r.current.time) } : null })),
   };
+}
+
+export function normalizeScenario(raw: ScenarioAssessment): ScenarioAssessment {
+  const i = raw?.scenarioIndicator;
+  if (!raw || !i || typeof i.available !== "boolean" || typeof i.level !== "number" || typeof i.methodTr !== "string") throw bad();
+  return raw;
 }
