@@ -1,63 +1,47 @@
 "use client";
 
 import { useState } from "react";
-import type { LifestyleCurrent, SimulationRequest, SimulationResult } from "@/lib/contracts";
-import { API_MODE, ApiFailure, apiPost } from "../api/client";
-import { InvalidShape, normalizeSimulation } from "../api/normalize";
-import { useLiveApi } from "../useLiveApi";
+import type { LifestyleCurrent, OutdoorActivity } from "@/lib/contracts";
+import { API_MODE } from "../api/client";
 import { normalizeLifestyle } from "../api/normalize";
-import { Alert, Badge, Button, Card } from "../ui";
+import { useLiveApi } from "../useLiveApi";
+import { Alert, Badge, Button, Card, Chip } from "../ui";
 import { conflictsWithEea, RATING_STYLE } from "../outdoorRating";
 import { EEA_ADVICE } from "../healthEea";
+import { FIELDS, analyzeScenario, buildInput, resetSimulation, runLocal, setActivity, setField, useSimulation, type Baseline, type NumKey } from "../simulationStore";
+import { AnalysisCards } from "./AnalysisCards";
 
-const FIELDS = [
-  { key: "temperature", label: "Sıcaklık (°C)", min: -60, max: 60, step: 0.5 },
-  { key: "windSpeed", label: "Rüzgâr hızı (km/sa)", min: 0, max: 200, step: 1 },
-  { key: "precipitation", label: "Yağış (mm)", min: 0, max: 500, step: 0.1 },
-] as const;
-type Key = (typeof FIELDS)[number]["key"];
-
+const ACTIVITIES: Array<{ id: OutdoorActivity; label: string }> = [
+  { id: "default", label: "Günlük kullanım" }, { id: "walking", label: "Yürüyüş" }, { id: "running", label: "Koşu" }, { id: "cycling", label: "Bisiklet" },
+];
 const v = (x: number | null | undefined, unit: string) => (x == null ? "—" : `${Math.round(x * 10) / 10} ${unit}`);
 
 /** Collapsible "what-if" panel. Weather only: the backend returns pollutionScenario = null, so no pollution is predicted. */
 export function SimulationPanel() {
   const [open, setOpen] = useState(false);
+  const [formErr, setFormErr] = useState<string | null>(null);
+  const sim = useSimulation();
   const base = useLiveApi<LifestyleCurrent>(open ? "/api/lifestyle/current" : null, normalizeLifestyle);
-  const [vals, setVals] = useState<Partial<Record<Key, string>>>({});
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  const [res, setRes] = useState<SimulationResult | null>(null);
-  const [usedFallback, setUsedFallback] = useState(false);
 
-  const w = base.response?.data?.weather;
-  const baseVal: Record<Key, number | null> = { temperature: w?.temperature ?? null, windSpeed: w?.windSpeed ?? null, precipitation: w?.precipitation ?? null };
-  const shown = (k: Key) => vals[k] ?? (baseVal[k] != null ? String(baseVal[k]) : "");
-
-  async function run() {
-    setErr(null);
-    const body: SimulationRequest = {};
-    for (const f of FIELDS) {
-      const raw = shown(f.key).trim();
-      if (raw === "") continue;
-      const n = Number(raw.replace(",", "."));
-      if (!Number.isFinite(n) || n < f.min || n > f.max) {
-        setErr(`${f.label} ${f.min} ile ${f.max} arasında olmalı.`);
-        return;
-      }
-      if (n !== baseVal[f.key]) body[f.key] = n; // only fields the user actually changed
-    }
-    setBusy(true);
-    try {
-      const r = await apiPost<SimulationResult>("/api/simulation", body);
-      setRes(normalizeSimulation(r.data as SimulationResult));
-      setUsedFallback(r.usedFallback);
-    } catch (e) {
-      setRes(null);
-      setErr(e instanceof ApiFailure || e instanceof InvalidShape ? e.message : "Beklenmeyen bir hata oluştu.");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const ld = base.response?.data ?? null;
+  const w = ld?.weather;
+  const baseVal: Partial<Record<NumKey, number | null>> = { temperature: w?.temperature ?? null, windSpeed: w?.windSpeed ?? null, precipitation: w?.precipitation ?? null };
+  const shown = (k: NumKey) => sim.raw[k] ?? (baseVal[k] != null ? String(baseVal[k]) : "");
+  const baseline: Baseline = {
+    dataTime: w?.time ?? null,
+    weather: w ? { temperature: w.temperature, apparentTemperature: w.apparentTemperature, windSpeed: w.windSpeed, windDirection: w.windDirection, precipitation: w.precipitation } : null,
+    eaqi: ld?.airQuality?.eaqi ?? null,
+    eaqiCategoryId: ld?.eaqiCategoryId ?? null,
+  };
+  const prepared = () => {
+    const { input, error } = buildInput(sim, baseVal);
+    setFormErr(error);
+    return error ? null : input;
+  };
+  const res = sim.local.data;
+  const busy = sim.local.status === "loading";
+  const err = formErr ?? sim.local.error;
+  const usedFallback = !!sim.local.usedFallback;
 
   const catId = base.response?.data?.eaqiCategoryId ?? null;
   const conflict = res ? conflictsWithEea(catId, res.outdoorRating, res.outdoorReasonsTr) : false;
@@ -89,7 +73,7 @@ export function SimulationPanel() {
                 Sonuçlar gerçek ölçüm veya gerçek tahmin değildir; yalnızca girdiğiniz hava koşullarının kıyafet ve açık hava değerlendirmesine etkisini gösterir. Hava kalitesi (kirlilik) değerleri değiştirilmez.
               </Alert>
               {base.available && !base.loading && !w && <p className="text-xs text-amber-signal">Güncel hava durumu alınamadı; başlangıç değerleri boş. Yalnızca girdiğiniz alanlar gönderilir.</p>}
-              <form noValidate className="grid gap-3 sm:grid-cols-3" onSubmit={(e) => { e.preventDefault(); void run(); }}>
+              <form noValidate className="grid gap-3 sm:grid-cols-3" onSubmit={(e) => { e.preventDefault(); const i = prepared(); if (i) void runLocal(i); }}>
                 {FIELDS.map((f) => (
                   <label key={f.key} className="block text-xs font-medium text-fg-soft">
                     {f.label}
@@ -100,20 +84,36 @@ export function SimulationPanel() {
                       max={f.max}
                       step={f.step}
                       value={shown(f.key)}
-                      onChange={(e) => setVals((p) => ({ ...p, [f.key]: e.target.value }))}
+                      onChange={(e) => setField(f.key, e.target.value)}
                       className="mt-1 w-full rounded-lg bg-ink-800 px-3 py-2 text-sm text-fg ring-1 ring-line focus:outline-none focus:ring-neon"
                     />
-                    <span className="text-fg-mute">Aralık {f.min}…{f.max}</span>
+                    <span className="text-fg-mute">Aralık {f.min}…{f.max}{f.assumption ? " · yalnızca yapay zekâ analizine gönderilir" : ""}</span>
                   </label>
                 ))}
-                <div className="flex items-center gap-2 sm:col-span-3">
+                <div className="sm:col-span-3">
+                  <p className="mb-1 text-xs font-medium text-fg-soft">Etkinlik türü (yapay zekâ analizi için)</p>
+                  <div className="flex flex-wrap gap-2" role="group" aria-label="Senaryo etkinlik türü">
+                    {ACTIVITIES.map((a) => (<Chip key={a.id} active={sim.activity === a.id} onClick={() => setActivity(a.id)}>{a.label}</Chip>))}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 sm:col-span-3">
                   <button type="submit" disabled={busy} className="rounded-lg bg-neon px-3.5 py-2 text-sm font-semibold text-ink-950 hover:bg-cyan-300 disabled:opacity-60">
                     {busy ? "Hesaplanıyor…" : "Simüle et"}
                   </button>
-                  <Button onClick={() => { setVals({}); setRes(null); setErr(null); }}>Sıfırla</Button>
+                  <button
+                    type="button"
+                    disabled={sim.analysis.status === "loading"}
+                    onClick={() => { const i = prepared(); if (i) void analyzeScenario(i, baseline); }}
+                    className="rounded-lg bg-violet-signal/20 px-3.5 py-2 text-sm font-semibold text-violet-100 ring-1 ring-violet-signal/50 hover:bg-violet-signal/30 disabled:opacity-60"
+                  >
+                    {sim.analysis.status === "loading" ? "Analiz ediliyor…" : "Yapay zekâ ile senaryoyu analiz et"}
+                  </button>
+                  <Button onClick={() => { resetSimulation(); setFormErr(null); }}>Sıfırla</Button>
                 </div>
               </form>
+              <p className="text-xs text-fg-mute">Trafik ve sanayi katsayıları kullanıcı varsayımıdır; ölçüm veya tahmin değildir ve yerel simülasyonda kirliliği değiştirmez.</p>
               {err && <Alert tone="red" role="alert" title="Simülasyon çalışmadı.">{err}</Alert>}
+              <AnalysisCards />
             </>
           )}
 

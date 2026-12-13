@@ -1,4 +1,4 @@
-import type { AirHistory, AirPoint, AirQualityForecast, LifestyleCurrent, MunicipalReport, OutdoorHours, PriorityList, SimulationResult, SourceAnalysis } from "@/lib/contracts";
+import type { AirHistory, AirPoint, AirQualityForecast, LifestyleCurrent, MunicipalReport, OutdoorHours, PriorityList, SimulationAnalysisResponse, SimulationResult, SourceAnalysis } from "@/lib/contracts";
 import type { CurrentAir } from "./types";
 
 const HAS_OFFSET = /(Z|[+-]\d{2}:\d{2})$/;
@@ -74,5 +74,10 @@ export function normalizeHistory(raw: AirHistory): AirHistory {
 
 export function normalizeSimulation(raw: SimulationResult): SimulationResult {
   if (!raw || !raw.effectiveWeather || !isArr(raw.clothingTr) || !isArr(raw.outdoorReasonsTr) || !isArr(raw.provenance)) throw bad();
+  return raw;
+}
+
+export function normalizeAnalysis(raw: SimulationAnalysisResponse): SimulationAnalysisResponse {
+  if (!raw || typeof raw.summaryTr !== "string" || !isArr(raw.impacts) || !isArr(raw.assumptionsTr) || !isArr(raw.uncertaintiesTr) || !isArr(raw.recommendationsTr) || !isArr(raw.provenance)) throw bad();
   return raw;
 }

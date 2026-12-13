@@ -495,3 +495,57 @@ export interface AirHistory {
   quality: DataQuality;
   provenance: Provenance[];
 }
+
+/* ═════════════════════════════════════════════════════════════════════════
+ * ÖNERİLEN sözleşme — POST /api/simulation/analyze (GPT destekli senaryo analizi)
+ * DURUM: Backend'de HENÜZ YOK. Frontend yalnızca bu şekle hazırlıklıdır; endpoint
+ * yoksa arayüz "bağlı değil" der ve sahte sonuç üretmez. Ayrıntı: docs/simulation-analyze-contract.md
+ * ═════════════════════════════════════════════════════════════════════════ */
+
+/** Kullanıcının senaryo girdileri. `null` = değiştirilmedi (canlı değer kullanılır). */
+export interface SimulationInput {
+  temperature: number | null; // °C, −60..60
+  windSpeed: number | null; // km/sa, 0..200
+  precipitation: number | null; // mm, 0..500
+  activity: OutdoorActivity;
+  /** Kullanıcı varsayımı 0..10; ölçüm/tahmin DEĞİL. Yerel simülasyon hesaplamaz. */
+  trafficFactor: number | null;
+  industryFactor: number | null;
+}
+
+export interface SimulationAnalysisRequest {
+  contractVersion: string;
+  language: "tr";
+  input: SimulationInput;
+  /** Senaryonun dayandığı gerçek (model) veri; GPT'nin sayı uydurmaması için gönderilir. */
+  baseline: {
+    dataTime: ISODateTime | null;
+    weather: HourWeatherCompact | null;
+    eaqi: number | null;
+    eaqiCategoryId: EaqiCategoryId | null;
+  };
+  /** Backend'in /api/simulation ile hesapladığı deterministik sonuç (varsa). */
+  localResult: SimulationResult | null;
+}
+
+export interface SimulationImpact {
+  topic: "clothing" | "outdoor" | "air_quality" | "health" | "other";
+  textTr: string;
+  confidence: Confidence;
+}
+
+export interface SimulationAnalysisResponse {
+  contractVersion: string;
+  generatedAt: ISODateTime;
+  inputEcho: SimulationInput;
+  generator: { provider: "openai"; model: string };
+  summaryTr: string;
+  impacts: SimulationImpact[];
+  assumptionsTr: string[];
+  uncertaintiesTr: string[];
+  recommendationsTr: string[];
+  /** Metindeki sayıların girdiyle doğrulandığı; false ise arayüz uyarı gösterir. */
+  numbersVerified: boolean;
+  disclaimerTr: string;
+  provenance: Provenance[];
+}
