@@ -309,6 +309,19 @@ def test_endpoint_contract_shape():
     assert "invalidValuesDropped" in data["quality"]
     assert "warnings" in data["quality"]
 
+    # Sözleşme alanları: currentCategory canonical EAQI tablosundan
+    assert data["currentCategory"] == "moderate"  # EAQI 53 → 40-60 bandı
+
+    # stations: yalnızca model_grid kaydı; gerçek istasyon uydurulmaz
+    assert isinstance(data["stations"], list) and len(data["stations"]) == 1
+    station = data["stations"][0]
+    assert station["kind"] == "model_grid"
+    assert station["id"] == "karabuk-model-grid"
+    assert station["coordinates"]["lat"] == 41.2
+    assert "pm2_5" in station["pollutants"]
+    assert station["latest"] is None  # model_grid için okuma yok (sözleşme)
+    assert station["provenance"]["origin"] == "model"
+
     # Provenance: kaynak model verisi olarak işaretlenir
     provenance = data["provenance"][0]
     assert provenance["origin"] == "model"
@@ -615,10 +628,15 @@ def test_forecast_endpoint_success_and_contract():
         "time", "pm2_5", "pm10", "no2", "so2", "co", "o3", "eaqi",
         "category", "weather",
     }
-    assert hourly[0]["category"] is None  # sınıflandırma henüz üretilmiyor
-    assert hourly[0]["weather"] is None  # saatlik meteoroloji henüz yok
+    # category canonical EAQI sınıflandırmasıyla doldurulur (EAQI 38 → fair)
+    assert hourly[0]["category"] == "fair"
     assert hourly[0]["pm2_5"] == 18.0
     assert hourly[0]["o3"] == 30.0
+
+    # Varsayılan meteoroloji mock'u saatlik veri içermediğinden weather
+    # null'dır; hava kalitesi tahmini yine döner ve uyarı eklenir.
+    assert hourly[0]["weather"] is None
+    assert any("meteoroloji" in w.lower() for w in data["quality"]["warnings"])
 
     # Özet yalnızca veriden gelen sayıları içerir
     assert "EAQI" in data["plainSummaryTr"]
@@ -626,6 +644,66 @@ def test_forecast_endpoint_success_and_contract():
     # Tahmin kaynağı model olarak işaretlenir
     assert data["provenance"][0]["origin"] == "model"
     assert data["quality"]["expectedPoints"] == FORECAST_HOURS * 7
+
+
+def _weather_forecast_payload() -> dict[str, Any]:
+    """Saatlik meteoroloji tahmini mock'u — tahmin saatleriyle birebir örtüşür."""
+    start = datetime.fromisoformat(CURRENT_TIME)
+    times = [
+        (start + timedelta(hours=i)).strftime("%Y-%m-%dT%H:%M")
+        for i in range(FORECAST_HOURS)
+    ]
+    n = len(times)
+    return {
+        "latitude": 41.2,
+        "longitude": 32.6,
+        "elevation": 302.0,
+        "utc_offset_seconds": 10800,
+        "timezone": "Europe/Istanbul",
+        "hourly_units": {"time": "iso8601"},
+        "hourly": {
+            "time": times,
+            "temperature_2m": [5.0 + (i % 4) for i in range(n)],
+            "apparent_temperature": [2.0 + (i % 3) for i in range(n)],
+            "relative_humidity_2m": [80.0] * n,
+            "wind_speed_10m": [6.0 + (i % 5) for i in range(n)],
+            "wind_direction_10m": [250.0] * n,
+            "precipitation": [0.0] * n,
+        },
+    }
+
+
+def test_forecast_endpoint_matches_hourly_weather():
+    _override_dependency(
+        lambda request: httpx.Response(200, json=_forecast_payload()),
+        weather_handler=lambda request: httpx.Response(
+            200, json=_weather_forecast_payload()
+        ),
+    )
+    try:
+        with TestClient(app) as client:
+            response = client.get("/api/air/forecast")
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["ok"] is True
+
+    hourly = body["data"]["hourly"]
+    assert len(hourly) == FORECAST_HOURS
+    # Her saat için meteoroloji zaman damgasıyla eşleşti
+    matched = [point["weather"] for point in hourly if point["weather"]]
+    assert len(matched) == FORECAST_HOURS
+    assert matched[0]["time"] == CURRENT_TIME + "+03:00"
+    assert matched[0]["temperature"] == 5.0
+    assert matched[0]["windSpeed"] == 6.0
+    # Kategori her eaqi değeri için dolu (eaqi hep mevcut)
+    assert all(point["category"] is not None for point in hourly)
+    # Meteoroloji alındığı için eksik uyarısı yok
+    assert not any(
+        "meteoroloji" in w.lower() for w in body["data"]["quality"]["warnings"]
+    )
 
 
 def test_forecast_endpoint_timeout_returns_504():

@@ -85,7 +85,8 @@ def test_lifestyle_current_auto_data_and_clothing():
     assert data["weather"]["temperature"] == -3.5
     assert data["airQuality"]["eaqi"] == 53
     assert data["eaqiCategoryId"] == "moderate"  # EAQI 53 → canonical bant
-    assert data["eaqiCategoryLabelTr"]
+    # Etiket contracts.ts EAQI_CATEGORIES tablosuyla birebir
+    assert data["eaqiCategoryLabelTr"] == "Orta"
     # Hissedilen -6.4 °C → kalın mont önerisi
     assert any("Kalın mont" in item for item in data["clothingTr"])
     # Kirlilik uyarısı ayrı ve kategoriye uygun
@@ -287,11 +288,45 @@ def test_simulation_rejects_manual_pollution_input():
     finally:
         app.dependency_overrides.clear()
 
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["pollutionScenario"] is None  # sahte kirlilik tahmini yok
-    assert "999" not in response.text
+    # Bilinmeyen alanlar (elle PM/AQI girişi dahil) sessizce yok sayılmaz
+    assert response.status_code == 422
     assert invalid.status_code == 422  # aralık dışı sıcaklık reddedilir
+
+
+def test_simulation_accepts_camelcase_and_snake_case():
+    _override_dependency(
+        lambda request: httpx.Response(200, json=_sample_payload()),
+        weather_handler=lambda request: httpx.Response(200, json=_weather_payload()),
+    )
+    try:
+        with TestClient(app) as client:
+            camel = client.post(
+                "/api/simulation",
+                json={
+                    "windSpeed": 30.0,
+                    "trafficFactor": 3.0,
+                    "industryFactor": 2.0,
+                },
+            )
+            snake = client.post(
+                "/api/simulation",
+                json={
+                    "wind_speed": 30.0,
+                    "traffic_factor": 3.0,
+                    "industry_factor": 2.0,
+                },
+            )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert camel.status_code == snake.status_code == 200
+    for response in (camel, snake):
+        data = response.json()["data"]
+        # Değerler gerçekten simülasyon mantığına aktarıldı
+        assert data["effectiveWeather"]["windSpeed"] == 30.0
+        assert "trafik katsayısı 3" in data["pollutionScenarioNoteTr"]
+        assert "sanayi katsayısı 2" in data["pollutionScenarioNoteTr"]
+        assert data["provenance"][0]["origin"] == "simulation"
 
 
 # ── GET /api/regions/compare ───────────────────────────────────────

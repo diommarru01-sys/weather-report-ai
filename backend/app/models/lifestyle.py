@@ -8,7 +8,7 @@ değildir.
 
 from typing import List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from app.models.air_quality import AirPoint
 from app.models.common import CONTRACT_VERSION, ApiError, Coordinates, LocationData, Provenance
@@ -111,21 +111,35 @@ class SimulationRequest(BaseModel):
     """POST /api/simulation — kullanıcı tarafından değiştirilebilir koşullar.
 
     PM2.5 veya AQI değeri elle girilemez; kirlilik senaryosu motor
-    desteklemediği sürece hesaplanmaz.
+    desteklemediği sürece hesaplanmaz. Alan adları girdide hem camelCase
+    hem snake_case kabul edilir; bilinmeyen alanlar doğrulama hatası
+    verir (422).
     """
 
-    model_config = ConfigDict(populate_by_name=True)
+    model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     temperature: Optional[float] = Field(default=None, ge=-60, le=60)
     wind_speed: Optional[float] = Field(
-        default=None, ge=0, le=200, serialization_alias="windSpeed"
+        default=None,
+        ge=0,
+        le=200,
+        validation_alias=AliasChoices("wind_speed", "windSpeed"),
+        serialization_alias="windSpeed",
     )
     precipitation: Optional[float] = Field(default=None, ge=0, le=500)
     traffic_factor: Optional[float] = Field(
-        default=None, ge=0, le=10, serialization_alias="trafficFactor"
+        default=None,
+        ge=0,
+        le=10,
+        validation_alias=AliasChoices("traffic_factor", "trafficFactor"),
+        serialization_alias="trafficFactor",
     )
     industry_factor: Optional[float] = Field(
-        default=None, ge=0, le=10, serialization_alias="industryFactor"
+        default=None,
+        ge=0,
+        le=10,
+        validation_alias=AliasChoices("industry_factor", "industryFactor"),
+        serialization_alias="industryFactor",
     )
 
 

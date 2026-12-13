@@ -31,6 +31,11 @@ class DataQuality(BaseModel):
     warnings: List[str]
 
 
+EaqiCategoryId = Literal[
+    "good", "fair", "moderate", "poor", "very_poor", "extremely_poor"
+]
+
+
 class AirPoint(BaseModel):
     time: str
     pm2_5: Optional[float] = None
@@ -64,11 +69,34 @@ class Units(BaseModel):
     precipitation: str = "mm"
 
 
+class Station(BaseModel):
+    """Sözleşmedeki Station yapısı.
+
+    ``kind="model_grid"`` kayıtları gerçek istasyon DEĞİLDİR; Open-Meteo
+    model hücresini temsil eder. Bu yüzden ``latest`` null'dır —
+    sözleşme kuralı: "Null for model_grid points". Gerçek (official)
+    istasyon entegre edilene kadar yalnızca model_grid kaydı üretilir;
+    istasyon uydurulmaz.
+    """
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    id: str
+    name: str
+    coordinates: Coordinates
+    kind: Literal["official", "other_network", "model_grid"]
+    pollutants: List[str]
+    latest: Optional[AirPoint] = None
+    provenance: Provenance
+
+
 class AirCurrentData(BaseModel):
     """Ekran 1 verisi (kısmi AirQualitySnapshot): güncel durum + son 24 saat.
 
     ``weather`` alanı, /api/weather/current servisinden beslenen güncel
     meteoroloji noktasını taşır (sözleşmedeki WeatherPoint yapısı).
+    ``currentCategory`` güncel EAQI değerinin canonical kategorisidir;
+    ``stations`` yalnızca model_grid kaydı içerir.
     """
 
     model_config = ConfigDict(populate_by_name=True)
@@ -80,8 +108,12 @@ class AirCurrentData(BaseModel):
     aqi_standard: Literal["EU_AQI"] = Field(default="EU_AQI", serialization_alias="aqiStandard")
     units: Units
     current: AirPoint
+    current_category: Optional[EaqiCategoryId] = Field(
+        default=None, serialization_alias="currentCategory"
+    )
     last_24h: List[AirPoint] = Field(serialization_alias="last24h")
     weather: List[CurrentWeatherPoint] = Field(default_factory=list)
+    stations: List[Station] = Field(default_factory=list)
     quality: DataQuality
     provenance: List[Provenance]
 

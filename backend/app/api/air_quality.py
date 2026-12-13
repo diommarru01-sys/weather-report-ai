@@ -6,7 +6,7 @@ uyumluluk yoludur. Hata yanıtları sözleşmedeki ApiResponse zarfını
 kullanır ve dahili ayrıntı ifşa etmez.
 """
 
-from typing import AsyncIterator
+from typing import AsyncIterator, Optional
 
 import httpx
 from fastapi import APIRouter, Depends, Query
@@ -19,16 +19,20 @@ from app.core.cache import (
     get_cached_air_forecast,
     get_cached_air_history,
     get_cached_weather_current,
+    get_cached_weather_forecast,
 )
 from app.core.config import settings
 from app.models.air_quality import (
+    AirCurrentData,
     AirHistoryData,
     AirQualityForecastData,
     AirQualityResponse,
     ApiError,
     ForecastPoint,
+    Station,
 )
 from app.models.weather import CurrentWeatherPoint
+from app.services.lifestyle import eaqi_category
 from app.services.open_meteo import (
     OpenMeteoAirQualityService,
     OpenMeteoConnectionError,
@@ -77,12 +81,49 @@ def _plain_summary_tr(points: list[ForecastPoint]) -> str:
     )
 
 
-def _build_forecast_data(forecast: AirHistoryData) -> AirQualityForecastData:
+def _model_grid_stations(data: AirCurrentData) -> list[Station]:
+    """Sözleşmedeki stations alanı: yalnızca gerçek model_grid kaydı.
+
+    Gerçek (official) istasyon verisi entegre edilmediği için istasyon
+    uydurulmaz; karabük model hücresi tek kayıt olarak listelenir ve
+    ``latest`` null'dur (sözleşme kuralı).
+    """
+    if not data.provenance:
+        return []
+    return [
+        Station(
+            id="karabuk-model-grid",
+            name=f"{data.location.name} (Open-Meteo model grid noktası)",
+            coordinates=data.location.coordinates,
+            kind="model_grid",
+            pollutants=["pm2_5", "pm10", "no2", "so2", "co", "o3"],
+            latest=None,
+            provenance=data.provenance[0],
+        )
+    ]
+
+
+def _build_forecast_data(
+    forecast: AirHistoryData,
+    weather_by_time: Optional[dict[str, CurrentWeatherPoint]] = None,
+) -> AirQualityForecastData:
     """Servis çıktısını sözleşmedeki AirQualityForecast yapısına çevirir.
 
-    ``category`` ve saatlik ``weather`` henüz üretilmediğinden null'dur.
+    ``category`` mevcut EAQI sınıflandırmasıyla (canonical tablo) doldurulur.
+    ``weather``, saatlik meteoroloji tahmini zaman damgasıyla eşleşirse
+    doludur; eşleşmeyen saatlerde null'dır.
     """
-    points = [ForecastPoint(**point.model_dump()) for point in forecast.hourly]
+    weather_by_time = weather_by_time or {}
+    points = [
+        ForecastPoint(
+            **point.model_dump(),
+            category=(
+                eaqi_category(point.eaqi)[0] if point.eaqi is not None else None
+            ),
+            weather=weather_by_time.get(point.time),
+        )
+        for point in forecast.hourly
+    ]
     return AirQualityForecastData(
         location=forecast.location,
         units=forecast.units,
@@ -171,6 +212,20 @@ async def read_current_air_quality(
     if weather_value is not None:
         data = data.model_copy(update={"weather": [weather_value.current]})
 
+    # Sözleşme alanları: güncel EAQI kategorisi ve model_grid "istasyonu".
+    # currentCategory canonical tablodan; eaqi yoksa null'dır.
+    category = (
+        eaqi_category(data.current.eaqi)[0]
+        if data.current.eaqi is not None
+        else None
+    )
+    data = data.model_copy(
+        update={
+            "current_category": category,
+            "stations": _model_grid_stations(data),
+        }
+    )
+
     return AirQualityResponse(ok=True, data=data, used_fallback=used_fallback)
 
 
@@ -240,11 +295,14 @@ async def read_air_history(
 @router.get("/api/air/forecast", response_model=AirQualityResponse)
 async def read_air_forecast(
     service: OpenMeteoAirQualityService = Depends(get_air_quality_service),
+    weather_service: OpenMeteoWeatherService = Depends(get_weather_service),
 ) -> AirQualityResponse:
     """Karabük için sonraki 48 saatlik hava kalitesi tahmini (Ekran 5).
 
     Saatlik seri mevcut saatten başlar; değerler Open-Meteo / CAMS model
-    tahminidir, istasyon ölçümü değildir.
+    tahminidir, istasyon ölçümü değildir. Saatlik meteoroloji tahmini
+    zaman damgasıyla eşleştirilir; alınamazsa hava kalitesi tahmini yine
+    döndürülür (weather null + uyarı).
     """
     try:
         result = await get_cached_air_forecast(service)
@@ -274,22 +332,49 @@ async def read_air_forecast(
             "Hava kalitesi verisi şu anda alınamıyor.",
         )
 
-    forecast_data = _build_forecast_data(result.value)
-    if result.used_fallback:
+    # Saatlik meteoroloji tahmini (cache üzerinden). Alınamazsa tahmin
+    # bozulmaz: weather null kalır ve quality.warnings'a not eklenir.
+    weather_by_time: dict[str, CurrentWeatherPoint] = {}
+    weather_warnings: list[str] = []
+    used_fallback = result.used_fallback
+    try:
+        weather_result = await get_cached_weather_forecast(weather_service)
+        weather_by_time = {
+            point.time: point for point in weather_result.value
+        }
+        if weather_result.used_fallback:
+            used_fallback = True
+            weather_warnings.append(
+                f"Meteoroloji tahmini yaklaşık {format_age(weather_result.age_seconds)} "
+                "önce alındı; önbellekteki eski başarılı veri geçici olarak sunuluyor."
+            )
+    except OpenMeteoError:
+        weather_warnings.append(
+            "Saatlik meteoroloji tahmini alınamadı; tahmin noktalarında hava "
+            "durumu bilgisi (weather) gösterilmiyor."
+        )
+
+    forecast_data = _build_forecast_data(result.value, weather_by_time)
+    if result.used_fallback or weather_warnings:
         forecast_data = forecast_data.model_copy(
             update={
                 "quality": forecast_data.quality.model_copy(
                     update={
                         "warnings": list(forecast_data.quality.warnings)
-                        + [
-                            f"Tahmin verisi yaklaşık {format_age(result.age_seconds)} "
-                            "önce alındı; önbellekteki eski başarılı veri geçici "
-                            "olarak sunuluyor."
-                        ]
+                        + (
+                            [
+                                f"Tahmin verisi yaklaşık {format_age(result.age_seconds)} "
+                                "önce alındı; önbellekteki eski başarılı veri geçici "
+                                "olarak sunuluyor."
+                            ]
+                            if result.used_fallback
+                            else []
+                        )
+                        + weather_warnings
                     }
                 )
             }
         )
     return AirQualityResponse(
-        ok=True, data=forecast_data, used_fallback=result.used_fallback
+        ok=True, data=forecast_data, used_fallback=used_fallback
     )

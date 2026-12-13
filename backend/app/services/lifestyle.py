@@ -35,14 +35,15 @@ from app.services.open_meteo import OpenMeteoAirQualityService
 from app.services.weather import OpenMeteoWeatherService
 
 # Canonical EAQI kategorileri — src/lib/contracts.ts içindeki
-# EAQI_CATEGORIES tablosuyla birebir (Open-Meteo european_aqi ölçeği).
+# EAQI_CATEGORIES tablosuyla birebir (ID'ler, eşikler ve Türkçe etiketler;
+# Open-Meteo european_aqi ölçeği).
 EAQI_CATEGORIES: list[tuple[str, str, float, Optional[float]]] = [
     ("good", "İyi", 0.0, 20.0),
-    ("fair", "Orta", 20.0, 40.0),
-    ("moderate", "Hassas gruplar için sağlıksız", 40.0, 60.0),
-    ("poor", "Sağlıksız", 60.0, 80.0),
-    ("very_poor", "Çok sağlıksız", 80.0, 100.0),
-    ("extremely_poor", "Tehlikeli", 100.0, None),
+    ("fair", "Makul", 20.0, 40.0),
+    ("moderate", "Orta", 40.0, 60.0),
+    ("poor", "Kötü", 60.0, 80.0),
+    ("very_poor", "Çok kötü", 80.0, 100.0),
+    ("extremely_poor", "Aşırı kötü", 100.0, None),
 ]
 
 # Aktiviteye göre EAQI kategorisi → değerlendirme eşleşmesi. Efor
