@@ -60,3 +60,16 @@ export const POLLUTANT_INFO: Record<Pollutant, PollutantInfo> = {
     noteTr: "Yoğun trafikli yerde O₃ yerel olarak düşük çıkabilir; bu temiz hava anlamına gelmez.",
   },
 };
+
+/** Display names (Turkish name + abbreviation) shared by the Today cards and the simulation panel. */
+export const POLLUTANT_NAMES: Record<Pollutant, string> = {
+  pm2_5: "İnce toz parçacıkları (PM2.5)",
+  pm10: "Toz parçacıkları (PM10)",
+  no2: "Azot dioksit (NO₂)",
+  so2: "Kükürt dioksit (SO₂)",
+  co: "Karbonmonoksit (CO)",
+  o3: "Ozon (O₃)",
+};
+
+/** Always show the micro sign form "µg/m³" (the backend sends the Greek-mu form "μg/m³"). */
+export const displayUnit = (u: string | undefined): string => (u ?? "µg/m³").replace(/μ/g, "µ");

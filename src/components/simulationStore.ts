@@ -14,6 +14,7 @@ import type {
 } from "@/lib/contracts";
 import { CONTRACT_VERSION } from "@/lib/contracts";
 import { ApiFailure, apiPost } from "./api/client";
+import { POLLUTANT_NAMES } from "./pollutantInfo";
 import { InvalidShape, normalizeAnalysis, normalizeSimulation } from "./api/normalize";
 
 export type NumKey =
@@ -36,12 +37,12 @@ export const FIELDS: ReadonlyArray<FieldDef> = [
   { key: "windSpeed", label: "Rüzgâr hızı", unit: "km/sa", group: "weather", min: 0, max: 200, step: 1, sliderMax: 100, local: true },
   { key: "windDirection", label: "Rüzgâr yönü (geldiği yön)", unit: "°", group: "weather", min: 0, max: 360, step: 5, sliderMax: 360 },
   { key: "precipitation", label: "Yağış", unit: "mm", group: "weather", min: 0, max: 500, step: 0.1, sliderMax: 50, local: true },
-  { key: "pm2_5", label: "PM2.5", unit: "µg/m³", group: "pollutant", min: 0, max: 1000, step: 1, sliderMax: 300 },
-  { key: "pm10", label: "PM10", unit: "µg/m³", group: "pollutant", min: 0, max: 2000, step: 1, sliderMax: 500 },
-  { key: "no2", label: "NO₂", unit: "µg/m³", group: "pollutant", min: 0, max: 2000, step: 1, sliderMax: 400 },
-  { key: "so2", label: "SO₂", unit: "µg/m³", group: "pollutant", min: 0, max: 2000, step: 1, sliderMax: 500 },
-  { key: "co", label: "CO", unit: "µg/m³", group: "pollutant", min: 0, max: 50000, step: 50, sliderMax: 10000 },
-  { key: "o3", label: "O₃", unit: "µg/m³", group: "pollutant", min: 0, max: 1000, step: 1, sliderMax: 400 },
+  { key: "pm2_5", label: POLLUTANT_NAMES.pm2_5, unit: "µg/m³", group: "pollutant", min: 0, max: 1000, step: 1, sliderMax: 300 },
+  { key: "pm10", label: POLLUTANT_NAMES.pm10, unit: "µg/m³", group: "pollutant", min: 0, max: 2000, step: 1, sliderMax: 500 },
+  { key: "no2", label: POLLUTANT_NAMES.no2, unit: "µg/m³", group: "pollutant", min: 0, max: 2000, step: 1, sliderMax: 400 },
+  { key: "so2", label: POLLUTANT_NAMES.so2, unit: "µg/m³", group: "pollutant", min: 0, max: 2000, step: 1, sliderMax: 500 },
+  { key: "co", label: POLLUTANT_NAMES.co, unit: "µg/m³", group: "pollutant", min: 0, max: 50000, step: 50, sliderMax: 10000 },
+  { key: "o3", label: POLLUTANT_NAMES.o3, unit: "µg/m³", group: "pollutant", min: 0, max: 1000, step: 1, sliderMax: 400 },
   { key: "trafficFactor", label: "Trafik yoğunluğu (varsayım)", unit: "0–10", group: "assumption", min: 0, max: 10, step: 0.5, sliderMax: 10 },
   { key: "industryFactor", label: "Sanayi faaliyet seviyesi (varsayım)", unit: "0–10", group: "assumption", min: 0, max: 10, step: 0.5, sliderMax: 10 },
 ];

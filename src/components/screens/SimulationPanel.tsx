@@ -29,7 +29,7 @@ function Field({ f, value, baseValue, onChange }: { f: FieldDef; value: string; 
   return (
     <div className="rounded-xl border border-line bg-ink-800/50 p-3">
       <div className="flex items-center justify-between gap-2">
-        <label htmlFor={id} className="text-xs font-semibold text-fg">{f.label} <span className="font-normal text-fg-mute">({f.unit})</span></label>
+        <label htmlFor={id} className="text-xs font-semibold text-fg">{f.label} <span className="font-normal text-fg-mute">· {f.unit}</span></label>
         {pol && (
           <button type="button" aria-expanded={info} aria-controls={`${id}-info`} aria-label={`${f.label} hakkında bilgi`} onClick={() => setInfo((o) => !o)}
             className="h-6 w-6 rounded-full bg-ink-700 text-xs font-bold text-neon ring-1 ring-line hover:bg-ink-600">ⓘ</button>

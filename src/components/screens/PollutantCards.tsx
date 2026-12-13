@@ -1,13 +1,14 @@
 import type { AirPoint, Pollutant, Units } from "@/lib/contracts";
 import { MetricCard } from "../ui";
+import { POLLUTANT_NAMES, displayUnit } from "../pollutantInfo";
 
-const LABELS: Array<{ id: Pollutant; name: string; hint: string; accent: string }> = [
-  { id: "pm2_5", name: "PM2.5", hint: "ince partikül", accent: "#f87171" },
-  { id: "pm10", name: "PM10", hint: "kaba partikül", accent: "#fb923c" },
-  { id: "no2", name: "NO₂", hint: "azot dioksit", accent: "#22d3ee" },
-  { id: "so2", name: "SO₂", hint: "kükürt dioksit", accent: "#a78bfa" },
-  { id: "co", name: "CO", hint: "karbon monoksit", accent: "#34d399" },
-  { id: "o3", name: "O₃", hint: "ozon", accent: "#fbbf24" },
+const LABELS: Array<{ id: Pollutant; accent: string }> = [
+  { id: "pm2_5", accent: "#f87171" },
+  { id: "pm10", accent: "#fb923c" },
+  { id: "no2", accent: "#22d3ee" },
+  { id: "so2", accent: "#a78bfa" },
+  { id: "co", accent: "#34d399" },
+  { id: "o3", accent: "#fbbf24" },
 ];
 
 export function PollutantCards({ current, units }: { current: AirPoint; units: Units }) {
@@ -18,11 +19,10 @@ export function PollutantCards({ current, units }: { current: AirPoint; units: U
         return (
           <MetricCard
             key={l.id}
-            label={l.name}
+            label={POLLUTANT_NAMES[l.id]}
             accent={l.accent}
             value={v == null ? <span className="text-base font-semibold text-fg-mute">Veri mevcut değil</span> : v}
-            unit={v == null ? undefined : units[l.id]}
-            sub={l.hint}
+            unit={v == null ? undefined : displayUnit(units[l.id])}
           />
         );
       })}

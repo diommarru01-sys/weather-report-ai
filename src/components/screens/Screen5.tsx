@@ -5,6 +5,7 @@ import type { ForecastPoint } from "@/lib/contracts";
 import { useApi } from "../useApi";
 import { DataKindBadge, ErrorBox, Loading, ProvenanceList, SampleBanner } from "../Banners";
 import { categoryForIndex, textOn } from "../eaqi";
+import { displayUnit } from "../pollutantInfo";
 import { OutdoorHoursCard } from "./OutdoorHoursCard";
 import { Alert, Badge, Card, ChartBox, Legend, SectionHeader, chartStyle } from "../ui";
 
@@ -128,7 +129,7 @@ export function Screen5() {
           </ResponsiveContainer>
         </ChartBox>
         <div className="mt-2 space-y-1">
-          <Legend items={[{ color: "#22d3ee", label: "EU AQI (indeks)" }, { color: "#f87171", label: `PM2.5 (${d.units.pm2_5})`, dashed: true }, { color: "#fb923c", label: `PM10 (${d.units.pm10})`, dashed: true }]} />
+          <Legend items={[{ color: "#22d3ee", label: "EU AQI (indeks)" }, { color: "#f87171", label: `PM2.5 (${displayUnit(d.units.pm2_5)})`, dashed: true }, { color: "#fb923c", label: `PM10 (${displayUnit(d.units.pm10)})`, dashed: true }]} />
         </div>
       </Card>
 
