@@ -1,4 +1,4 @@
-import type { AirPoint, AirQualityForecast, MunicipalReport, PriorityList, SourceAnalysis } from "@/lib/contracts";
+import type { AirHistory, AirPoint, AirQualityForecast, LifestyleCurrent, MunicipalReport, OutdoorHours, PriorityList, SimulationResult, SourceAnalysis } from "@/lib/contracts";
 import type { CurrentAir } from "./types";
 
 const HAS_OFFSET = /(Z|[+-]\d{2}:\d{2})$/;
@@ -51,5 +51,28 @@ export function normalizePriorities(raw: PriorityList): PriorityList {
 
 export function normalizeReport(raw: MunicipalReport): MunicipalReport {
   if (!raw || !isArr(raw.sections) || (raw.generator !== "gemini" && raw.generator !== "template")) throw bad();
+  return raw;
+}
+
+/* ── Yaşam / geçmiş / simülasyon uçları: yalnızca yapı doğrulanır, değer uydurulmaz ── */
+
+export function normalizeLifestyle(raw: LifestyleCurrent): LifestyleCurrent {
+  if (!raw || !isArr(raw.clothingTr) || !isArr(raw.provenance) || !isArr(raw.notesTr)) throw bad();
+  return raw;
+}
+
+export function normalizeOutdoorHours(raw: OutdoorHours): OutdoorHours {
+  if (!raw || !isArr(raw.hours) || !isArr(raw.provenance)) throw bad();
+  const fix = (t: string) => (HAS_OFFSET.test(t) ? t : withOffset(t));
+  return { ...raw, hours: raw.hours.map((h) => ({ ...h, time: fix(h.time), reasonsTr: isArr(h.reasonsTr) ? h.reasonsTr : [], weather: h.weather ?? { temperature: null, apparentTemperature: null, windSpeed: null, windDirection: null, precipitation: null } })) };
+}
+
+export function normalizeHistory(raw: AirHistory): AirHistory {
+  if (!raw || !isArr(raw.hourly) || !isArr(raw.provenance) || !raw.quality || !raw.units) throw bad();
+  return { ...raw, hourly: raw.hourly.map((p) => (HAS_OFFSET.test(p.time) ? p : { ...p, time: withOffset(p.time) })) };
+}
+
+export function normalizeSimulation(raw: SimulationResult): SimulationResult {
+  if (!raw || !raw.effectiveWeather || !isArr(raw.clothingTr) || !isArr(raw.outdoorReasonsTr) || !isArr(raw.provenance)) throw bad();
   return raw;
 }

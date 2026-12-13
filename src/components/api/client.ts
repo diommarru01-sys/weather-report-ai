@@ -35,13 +35,26 @@ function isEnvelope(x: unknown): x is ApiResponse<unknown> {
   return typeof x === "object" && x !== null && "ok" in x && "data" in x && "error" in x;
 }
 
-/** GET a contract endpoint and return its envelope, or throw ApiFailure. */
+/** GET a contract endpoint (query string may be part of `path`) and return its envelope, or throw ApiFailure. */
 export async function apiGet<T>(path: string): Promise<ApiResponse<T>> {
+  return request<T>(path, { headers: { Accept: "application/json" } });
+}
+
+/** POST a JSON body (used by /api/simulation). */
+export async function apiPost<T>(path: string, body: unknown): Promise<ApiResponse<T>> {
+  return request<T>(path, {
+    method: "POST",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+async function request<T>(path: string, init: RequestInit): Promise<ApiResponse<T>> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(`${API_BASE}${path}`, { signal: ctrl.signal, headers: { Accept: "application/json" } });
+    res = await fetch(`${API_BASE}${path}`, { ...init, signal: ctrl.signal });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError")
       throw new ApiFailure("timeout", "Sunucu zamanında yanıt vermedi. Lütfen tekrar deneyin.");
@@ -62,5 +75,7 @@ export async function apiGet<T>(path: string): Promise<ApiResponse<T>> {
       throw new ApiFailure("envelope_error", json.error?.messageTr ?? "Sunucu veri döndüremedi.", res.status, json.error?.code);
     return json as ApiResponse<T>;
   }
+  if (res.status === 422)
+    throw new ApiFailure("http", "Gönderilen değerler backend'in kabul ettiği aralığın dışında (HTTP 422).", 422);
   throw new ApiFailure("http", `Sunucu beklenmeyen bir yanıt verdi (HTTP ${res.status}).`, res.status);
 }

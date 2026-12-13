@@ -393,3 +393,105 @@ export interface ApiResponse<T> {
   /** True when `data` was built from fallback data. */
   usedFallback: boolean;
 }
+
+/* ═════════════════════════════════════════════════════════════════════════
+ * Eklenen sözleşmeler (frontend, v0.1.0 ile uyumlu — mevcut tipler değişmedi)
+ * Kaynak: feature/backend @97491e6 (api/lifestyle.py, models/lifestyle.py,
+ * api/air_quality.py) ve gerçek JSON yanıtları. Backend'in döndürmediği alan yok.
+ * contracts.ts şu an backend'de bu tipleri içermiyor → backend ekibine bildirildi.
+ * ═════════════════════════════════════════════════════════════════════════ */
+
+/** GET /api/lifestyle/outdoor-hours?activity= */
+export type OutdoorActivity = "default" | "walking" | "running" | "cycling";
+export type OutdoorRating = "suitable" | "caution" | "unsuitable" | "insufficient_data";
+
+/** Hava durumu noktası; `apparentTemperature` lifestyle uçlarında vardır. */
+export interface CurrentWeatherPoint extends WeatherPoint {
+  apparentTemperature: number | null;
+}
+
+/** Saatlik kompakt hava durumu (outdoor-hours ve simulation). */
+export interface HourWeatherCompact {
+  temperature: number | null;
+  apparentTemperature: number | null;
+  windSpeed: number | null;
+  windDirection: number | null;
+  precipitation: number | null;
+}
+
+/** GET /api/lifestyle/current */
+export interface LifestyleCurrent {
+  contractVersion: string;
+  generatedAt: ISODateTime;
+  location: { name: string; coordinates: Coordinates };
+  weather: CurrentWeatherPoint | null;
+  airQuality: AirPoint | null;
+  eaqiCategoryId: EaqiCategoryId | null;
+  eaqiCategoryLabelTr: string | null;
+  clothingTr: string[];
+  /** Doğrulanmamış / EEA ile çelişen metin — arayüzde GÖSTERİLMEZ. */
+  outdoorWarningTr: string | null;
+  notesTr: string[];
+  provenance: Provenance[];
+}
+
+export interface OutdoorHourPoint {
+  time: ISODateTime;
+  eaqi: number | null;
+  categoryId: EaqiCategoryId | null;
+  categoryLabelTr: string | null;
+  rating: OutdoorRating;
+  ratingTr: string;
+  reasonsTr: string[];
+  weather: HourWeatherCompact;
+}
+
+export interface OutdoorHours {
+  contractVersion: string;
+  generatedAt: ISODateTime;
+  activity: OutdoorActivity;
+  hours: OutdoorHourPoint[];
+  suitableHours: ISODateTime[];
+  unsuitableHours: ISODateTime[];
+  hasSuitableHour: boolean;
+  noneSuitableNoteTr: string | null;
+  provenance: Provenance[];
+}
+
+/** POST /api/simulation — yalnızca değiştirilen alanlar gönderilir. */
+export interface SimulationRequest {
+  temperature?: number; // −60..60 °C
+  windSpeed?: number; // 0..200 km/sa
+  precipitation?: number; // 0..500 mm
+  trafficFactor?: number; // 0..10 — backend yalnızca kaydeder, hesaplamaz (arayüzde kullanılmaz)
+  industryFactor?: number; // 0..10 — idem
+}
+
+export interface SimulationResult {
+  contractVersion: string;
+  generatedAt: ISODateTime;
+  baseDataTime: ISODateTime | null;
+  baseDataNoteTr: string;
+  effectiveWeather: HourWeatherCompact;
+  clothingTr: string[];
+  outdoorRating: OutdoorRating;
+  outdoorRatingTr: string;
+  outdoorReasonsTr: string[];
+  /** Backend bugün her zaman null döndürür: kirlilik senaryosu hesaplanmaz. */
+  pollutionScenario: null;
+  pollutionScenarioNoteTr: string;
+  provenance: Provenance[];
+}
+
+/** GET /api/air/history?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD */
+export interface AirHistory {
+  contractVersion: string;
+  location: { name: string; coordinates: Coordinates };
+  aqiStandard: AqiStandard;
+  startDate: string;
+  endDate: string;
+  units: Units;
+  hourly: AirPoint[];
+  quality: DataQuality;
+  provenance: Provenance[];
+}

@@ -5,6 +5,7 @@ import type { ForecastPoint } from "@/lib/contracts";
 import { useApi } from "../useApi";
 import { DataKindBadge, ErrorBox, Loading, ProvenanceList, SampleBanner } from "../Banners";
 import { categoryForIndex, textOn } from "../eaqi";
+import { OutdoorHoursCard } from "./OutdoorHoursCard";
 import { Alert, Badge, Card, ChartBox, Legend, SectionHeader, chartStyle } from "../ui";
 
 const fmt = (iso: string, o: Intl.DateTimeFormatOptions) => new Date(iso).toLocaleString("tr-TR", { timeZone: "Europe/Istanbul", ...o });
@@ -71,6 +72,8 @@ export function Screen5() {
         <SectionHeader title="Sade yorum" right={<Badge tone="neutral">yorum</Badge>} />
         <p className="text-sm leading-relaxed text-fg-soft">{d.plainSummaryTr}</p>
       </Card>
+
+      <OutdoorHoursCard sample={isSample} />
 
       <Card>
         <SectionHeader title="Saatlik şerit" hint="EU AQI — renk ve kategori adı birlikte" right={<DataKindBadge isSample={isSample} origin="forecast" />} />

@@ -8,7 +8,9 @@ import { categoryForIndex, textOn } from "../eaqi";
 import { Alert, Badge, Card, Legend, MetricCard, SectionHeader } from "../ui";
 import { AqiGauge } from "./AqiGauge";
 import { PollutantCards } from "./PollutantCards";
-import { Last24hChart } from "./Last24hChart";
+import { HistoryCard } from "./HistoryCard";
+import { LifestylePanel } from "./LifestylePanel";
+import { SimulationPanel } from "./SimulationPanel";
 
 // Leaflet touches `window`, so it must not render on the server.
 const MapView = dynamic(() => import("./MapView"), {
@@ -94,7 +96,11 @@ export function Screen1() {
         </div>
       </Card>
 
+      <LifestylePanel sample={isSample} />
+
       <PollutantCards current={d.current} units={d.units} />
+
+      <SimulationPanel />
 
       <Card>
         <SectionHeader title="Konum ve rüzgâr" hint="Karabük merkez noktası" right={<Badge tone="cyan">sembolik gösterim</Badge>} />
@@ -125,13 +131,7 @@ export function Screen1() {
         </div>
       </Card>
 
-      <Card>
-        <SectionHeader title="Son 24 saat" hint="Saatlik değerler; eksik saatler çizgide kesinti olarak görünür" />
-        <Last24hChart points={d.last24h} />
-        {d.quality.completeness < 1 && (
-          <p className="mt-2 text-xs text-amber-signal">Eksik veri: %{Math.round((1 - d.quality.completeness) * 100)}</p>
-        )}
-      </Card>
+      <HistoryCard last24h={d.last24h} completeness={d.quality.completeness} isSample={isSample} />
 
       <Card>
         <SectionHeader title="Veri tamlığı neyi kapsar?" hint="Yüzde, yalnızca aşağıda sayılan alanların son 24 saatteki doluluğudur" />
