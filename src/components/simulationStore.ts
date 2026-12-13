@@ -10,7 +10,7 @@
 import { useSyncExternalStore } from "react";
 import type {
   EaqiCategoryId, ISODateTime, HourWeatherCompact, OutdoorActivity, Pollutant,
-  SimulationAnalysisRequest, SimulationAnalysisResponse, SimulationInput, SimulationRequest, SimulationResult,
+  DistrictId, SimulationAnalysisRequest, SimulationAnalysisResponse, SimulationInput, SimulationRequest, SimulationResult,
 } from "@/lib/contracts";
 import { CONTRACT_VERSION } from "@/lib/contracts";
 import { ApiFailure, apiPost } from "./api/client";
@@ -72,8 +72,9 @@ export const PRESETS: ReadonlyArray<Preset> = [
 
 type Async<T> = { status: "idle" | "loading" | "ok" | "error"; data: T | null; error: string | null; unavailable?: boolean; usedFallback?: boolean; req?: SimulationAnalysisRequest };
 
-interface State {
-  raw: Partial<Record<NumKey, string>>; // text the user typed; absent = live baseline value
+/** Everything that belongs to ONE district's scenario. Districts never share or overwrite each other's state. */
+export interface DistrictSim {
+  raw: Partial<Record<NumKey, string>>; // text the user typed; absent = that district's live baseline value
   activity: OutdoorActivity;
   preset: string | null;
   /** Increments on every input change; async results from an older version are dropped. */
@@ -83,35 +84,60 @@ interface State {
   /** True when a result existed and was cleared because inputs changed. */
   cleared: boolean;
 }
-const idle = { status: "idle", data: null, error: null } as const;
-const initial = (version = 0): State => ({ raw: {}, activity: "default", preset: null, version, local: idle, analysis: idle, cleared: false });
+interface State { selected: DistrictId; districts: Partial<Record<DistrictId, DistrictSim>> }
 
-let state: State = initial();
+const idle = { status: "idle", data: null, error: null } as const;
+const blank = (version = 0): DistrictSim => ({ raw: {}, activity: "default", preset: null, version, local: idle, analysis: idle, cleared: false });
+
+let state: State = { selected: "karabuk-merkez", districts: {} };
 const listeners = new Set<() => void>();
 const commit = (s: State) => { state = s; listeners.forEach((l) => l()); };
 const sub = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
-const SERVER = initial();
-export const useSimulation = () => useSyncExternalStore(sub, () => state, () => SERVER);
+const SERVER: State = { selected: "karabuk-merkez", districts: {} };
+const BLANK = blank();
+const get = (id: DistrictId): DistrictSim => state.districts[id] ?? BLANK;
+const put = (id: DistrictId, next: DistrictSim) => commit({ ...state, districts: { ...state.districts, [id]: next } });
 
-/** Any input change: new version, old results + in-flight requests invalidated. */
-function invalidate(patch: Partial<State>) {
-  const had = state.local.data != null || state.analysis.data != null || state.local.status === "loading" || state.analysis.status === "loading" || state.cleared;
-  commit({ ...state, ...patch, version: state.version + 1, local: idle, analysis: idle, cleared: had });
+/** Snapshot hook: the selected district, its own state, and which districts have modified inputs. */
+export function useSimulation() {
+  const s = useSyncExternalStore(sub, () => state, () => SERVER);
+  const d = s.districts[s.selected] ?? BLANK;
+  return { selected: s.selected, d, modified: modifiedSet(s) };
+}
+const isModified = (d: DistrictSim) => Object.keys(d.raw).length > 0 || d.preset != null;
+const modifiedCache = new WeakMap<State, ReadonlySet<string>>();
+function modifiedSet(s: State): ReadonlySet<string> {
+  let m = modifiedCache.get(s);
+  if (!m) {
+    m = new Set(Object.entries(s.districts).filter(([, d]) => d && isModified(d)).map(([id]) => id));
+    modifiedCache.set(s, m);
+  }
+  return m;
 }
 
-export const setField = (k: NumKey, v: string) => invalidate({ raw: { ...state.raw, [k]: v }, preset: null });
-export const setActivity = (a: OutdoorActivity) => invalidate({ activity: a });
-export const applyPreset = (id: string) => {
-  const p = PRESETS.find((x) => x.id === id);
+export const selectDistrict = (id: DistrictId) => { if (id !== state.selected) commit({ ...state, selected: id }); };
+
+/** Any input change of a district: new version, ITS old results + in-flight requests invalidated. Other districts untouched. */
+function invalidate(id: DistrictId, patch: Partial<DistrictSim>) {
+  const cur = get(id);
+  const had = cur.local.data != null || cur.analysis.data != null || cur.local.status === "loading" || cur.analysis.status === "loading" || cur.cleared;
+  put(id, { ...cur, ...patch, version: cur.version + 1, local: idle, analysis: idle, cleared: had });
+}
+
+export const setField = (k: NumKey, v: string) => { const id = state.selected; invalidate(id, { raw: { ...get(id).raw, [k]: v }, preset: null }); };
+export const setActivity = (a: OutdoorActivity) => invalidate(state.selected, { activity: a });
+export const applyPreset = (presetId: string) => {
+  const p = PRESETS.find((x) => x.id === presetId);
   if (!p) return;
   const raw: Partial<Record<NumKey, string>> = {};
   for (const f of FIELDS) raw[f.key] = String(p.values[f.key]);
-  invalidate({ raw, preset: id });
+  invalidate(state.selected, { raw, preset: presetId });
 };
-export const resetSimulation = () => commit(initial(state.version + 1));
+/** Resets only the selected district. */
+export const resetSimulation = () => { const id = state.selected; put(id, blank(get(id).version + 1)); };
 
-/** Parse raw text into the typed 13-variable input; baseline values count as "unchanged" (null). */
-export function buildInput(s: Pick<State, "raw" | "activity">, base: Partial<Record<NumKey, number | null>>): { input: SimulationInput; error: string | null } {
+/** Parse raw text into the typed 13-variable input; the district's baseline values count as "unchanged" (null). */
+export function buildInput(s: Pick<DistrictSim, "raw" | "activity">, base: Partial<Record<NumKey, number | null>>): { input: SimulationInput; error: string | null } {
   const input: SimulationInput = {
     temperature: null, humidity: null, windSpeed: null, windDirection: null, precipitation: null,
     pm2_5: null, pm10: null, no2: null, so2: null, co: null, o3: null,
@@ -129,14 +155,18 @@ export function buildInput(s: Pick<State, "raw" | "activity">, base: Partial<Rec
 
 const msg = (e: unknown) => (e instanceof ApiFailure || e instanceof InvalidShape ? e.message : "Beklenmeyen bir hata oluştu.");
 
-/** Deterministic what-if. /api/simulation accepts ONLY temperature, windSpeed, precipitation. */
-export async function runLocal(input: SimulationInput) {
+/**
+ * Deterministic what-if for ONE district. /api/simulation has no district parameter and takes its unedited weather
+ * from the province centre, so the three weather fields are sent explicitly from the district's own baseline.
+ */
+export async function runLocal(id: DistrictId, input: SimulationInput, baseWeather: Partial<Record<"temperature" | "windSpeed" | "precipitation", number | null>>) {
   const body: SimulationRequest = {};
-  if (input.temperature != null) body.temperature = input.temperature;
-  if (input.windSpeed != null) body.windSpeed = input.windSpeed;
-  if (input.precipitation != null) body.precipitation = input.precipitation;
-  const v = state.version;
-  commit({ ...state, local: { status: "loading", data: null, error: null }, cleared: false });
+  for (const k of ["temperature", "windSpeed", "precipitation"] as const) {
+    const val = input[k] ?? baseWeather[k] ?? null;
+    if (val != null) body[k] = val;
+  }
+  const v = get(id).version;
+  put(id, { ...get(id), local: { status: "loading", data: null, error: null }, cleared: false });
   let next: Async<SimulationResult>;
   try {
     const r = await apiPost<SimulationResult>("/api/simulation", body);
@@ -144,24 +174,30 @@ export async function runLocal(input: SimulationInput) {
   } catch (e) {
     next = { status: "error", data: null, error: msg(e) };
   }
-  if (v === state.version) commit({ ...state, local: next }); // else: inputs changed meanwhile → drop
+  if (v === get(id).version) put(id, { ...get(id), local: next }); // else: this district's inputs changed meanwhile → drop
 }
 
-/** Sends ALL 13 current inputs (+ activity) to the proposed POST /api/simulation/analyze. */
-export async function analyzeScenario(input: SimulationInput, baseline: Baseline) {
-  const v = state.version;
-  const req: SimulationAnalysisRequest = { contractVersion: CONTRACT_VERSION, language: "tr", input, baseline, localResult: state.local.data };
-  commit({ ...state, analysis: { status: "loading", data: null, error: null }, cleared: false });
+export interface DistrictRef { id: DistrictId; nameTr: string; coordinates: { lat: number; lon: number }; sameGridWith: string[] }
+
+/** Sends ALL 13 inputs (+ activity) and the TARGET DISTRICT to the proposed POST /api/simulation/analyze. */
+export async function analyzeScenario(district: DistrictRef, input: SimulationInput, baseline: Baseline) {
+  const id = district.id;
+  const v = get(id).version;
+  const req: SimulationAnalysisRequest = { contractVersion: CONTRACT_VERSION, language: "tr", district, input, baseline, localResult: get(id).local.data };
+  put(id, { ...get(id), analysis: { status: "loading", data: null, error: null }, cleared: false });
   let next: Async<SimulationAnalysisResponse>;
   try {
     const r = await apiPost<SimulationAnalysisResponse>("/api/simulation/analyze", req);
-    next = { status: "ok", data: normalizeAnalysis(r.data as SimulationAnalysisResponse), error: null, usedFallback: r.usedFallback, req };
+    const data = normalizeAnalysis(r.data as SimulationAnalysisResponse);
+    if (data.district && data.district.id !== id)
+      next = { status: "error", data: null, error: "Yanıt farklı bir ilçeye ait göründüğü için gösterilmedi." };
+    else next = { status: "ok", data, error: null, usedFallback: r.usedFallback, req };
   } catch (e) {
     next = e instanceof ApiFailure && (e.status === 404 || e.status === 405)
       ? { status: "error", data: null, unavailable: true, error: "Yapay zekâ analiz uç noktası (POST /api/simulation/analyze) backend'de bulunamadı. Girdiler gönderilmeye hazır; sonuç üretilmedi." }
       : e instanceof ApiFailure && e.status === 422
-        ? { status: "error", data: null, error: "Backend isteği reddetti (HTTP 422). Alan şeması uyumsuz olabilir: 13 değişkenli SimulationInput henüz backend'de kabul edilmiyor olabilir (docs/simulation-analyze-contract.md)." }
+        ? { status: "error", data: null, error: "Backend isteği reddetti (HTTP 422). Alan şeması uyumsuz olabilir: 13 değişkenli SimulationInput ve `district` alanı henüz backend'de kabul edilmiyor olabilir (docs/simulation-analyze-contract.md)." }
         : { status: "error", data: null, error: msg(e) };
   }
-  if (v === state.version) commit({ ...state, analysis: next });
+  if (v === get(id).version) put(id, { ...get(id), analysis: next });
 }

@@ -1,22 +1,18 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import type { EaqiCategoryId } from "@/lib/contracts";
+import { useState } from "react";
+import type { DistrictId, EaqiCategoryId } from "@/lib/contracts";
 import { useApi } from "../useApi";
 import { DataKindBadge, ErrorBox, FallbackBanner, Loading, ProvenanceList, SampleBanner, formatTime } from "../Banners";
 import { categoryForIndex, textOn } from "../eaqi";
-import { Alert, Badge, Card, Legend, MetricCard, SectionHeader } from "../ui";
+import { Badge, Card, MetricCard, SectionHeader } from "../ui";
 import { AqiGauge } from "./AqiGauge";
 import { PollutantCards } from "./PollutantCards";
+import { DistrictDetail } from "./DistrictDetail";
+import { DistrictMapPanel } from "./DistrictMapPanel";
 import { HistoryCard } from "./HistoryCard";
 import { LifestylePanel } from "./LifestylePanel";
 import { SimulationPanel } from "./SimulationPanel";
-
-// Leaflet touches `window`, so it must not render on the server.
-const MapView = dynamic(() => import("./MapView"), {
-  ssr: false,
-  loading: () => <div className="h-80 animate-pulse rounded-xl bg-ink-800 sm:h-96" />,
-});
 
 const SUMMARY: Record<EaqiCategoryId, string> = {
   good: "Hava kalitesi iyi; belirgin bir kirlilik işareti yok.",
@@ -31,6 +27,7 @@ const compass = (deg: number | null) =>
   deg == null ? "—" : ["K", "KD", "D", "GD", "G", "GB", "B", "KB"][Math.round(deg / 45) % 8];
 
 export function Screen1() {
+  const [district, setDistrict] = useState<DistrictId | null>("karabuk-merkez");
   const { response, loading, error, isSample, retry } = useApi("/api/air/current");
   if (loading) return <Loading label="Karabük hava kalitesi verisi alınıyor…" />;
   const d = response?.data;
@@ -46,8 +43,6 @@ export function Screen1() {
 
   const cat = categoryForIndex(d.current.eaqi);
   const color = cat?.color ?? "#475569";
-  const stations = d.stations ?? [];
-  const hasModelGridOnly = stations.every((s) => s.kind === "model_grid");
   const lastWeather = d.weather?.[d.weather.length - 1] ?? null;
   const noWeather = !lastWeather;
   // Completeness coverage, computed from the data itself (not assumed).
@@ -103,32 +98,12 @@ export function Screen1() {
       <SimulationPanel />
 
       <Card>
-        <SectionHeader title="Konum ve rüzgâr" hint="Karabük merkez noktası" right={<Badge tone="cyan">sembolik gösterim</Badge>} />
-        {hasModelGridOnly && (
-          <div className="mb-3">
-            <Alert tone="amber">Gösterilen nokta resmî bir ölçüm istasyonu değil, bölgesel model ızgara noktasıdır.</Alert>
-          </div>
-        )}
-        <MapView
-          stations={stations}
-          wind={lastWeather}
-          center={d.location.coordinates}
-          color={color}
-          info={{
-            eaqi: d.current.eaqi,
-            categoryLabel: cat?.labelTr ?? "Veri yok",
-            time: formatTime(d.current.time),
-            source: main?.source ?? "—",
-            kind: isSample ? "örnek (sentetik) veri" : main?.origin === "model" ? "bölgesel model verisi (istasyon ölçümü değil)" : (main?.origin ?? "—"),
-          }}
-        />
-        <div className="mt-3 space-y-2">
-          <Legend items={[{ color, label: "Sembolik çember: konum ve güncel AQI rengi", dashed: true }]} />
-          <p className="text-xs text-fg-mute">
-            Çember yalnızca noktayı işaretleyen <strong className="text-fg-soft">sembolik bir gösterimdir</strong>. Gerçek kirlilik yayılım sınırı, etki alanı veya istasyon
-            kapsama alanı <strong className="text-fg-soft">değildir</strong>; yarıçapı bir mesafe ifade etmez. Ayrıntı için çembere tıklayın.{noWeather ? " Bu veri kaynağında rüzgâr bilgisi olmadığı için rüzgâr oku gösterilmiyor." : " Ok, rüzgârın esme yönünü gösterir."}
-          </p>
-        </div>
+        <SectionHeader title="İlçe bazlı hava kalitesi" hint="Karabük'ün altı ilçesi · bir ilçeye tıklayın" right={<Badge tone="cyan">EU AQI</Badge>} />
+        <DistrictMapPanel mode="live" selectedId={district} onSelect={setDistrict} />
+        <div className="mt-4"><DistrictDetail id={district} /></div>
+        <p className="mt-3 text-xs text-fg-mute">
+          Merkez noktasında rüzgâr: {noWeather ? "bu veri kaynağında rüzgâr bilgisi yok" : `${lastWeather?.windSpeed ?? "—"} km/sa, ${compass(lastWeather?.windDirection ?? null)} yönünden`}.
+        </p>
       </Card>
 
       <HistoryCard last24h={d.last24h} completeness={d.quality.completeness} isSample={isSample} />

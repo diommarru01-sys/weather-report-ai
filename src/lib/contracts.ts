@@ -534,6 +534,8 @@ export interface SimulationInput {
 export interface SimulationAnalysisRequest {
   contractVersion: string;
   language: "tr";
+  /** Hedef ilçe (v2, ÖNERİLEN): GPT yalnızca bu ilçenin varsayımsal senaryosunu yorumlar. */
+  district: { id: DistrictId; nameTr: string; coordinates: { lat: number; lon: number }; sameGridWith: string[] };
   input: SimulationInput;
   /** Senaryonun dayandığı gerçek (model) veri; GPT'nin sayı uydurmaması için gönderilir. */
   baseline: {
@@ -559,6 +561,8 @@ export interface SimulationAnalysisResponse {
   contractVersion: string;
   generatedAt: ISODateTime;
   inputEcho: SimulationInput;
+  /** v2 (ÖNERİLEN): isteğin ilçesi aynen geri verilir; farklıysa arayüz yanıtı göstermez. */
+  district?: { id: DistrictId; nameTr: string };
   generator: { provider: "openai"; model: string };
   summaryTr: string;
   impacts: SimulationImpact[];
@@ -568,5 +572,34 @@ export interface SimulationAnalysisResponse {
   /** Metindeki sayıların girdiyle doğrulandığı; false ise arayüz uyarı gösterir. */
   numbersVerified: boolean;
   disclaimerTr: string;
+  provenance: Provenance[];
+}
+
+/* ═════════════════════════════════════════════════════════════════════════
+ * GET /api/regions/compare — backend'de MEVCUT (feature/backend models/lifestyle.py).
+ * contracts.ts'e eklendi; backend'in döndürdüğü alanların birebir karşılığı.
+ * ═════════════════════════════════════════════════════════════════════════ */
+export type DistrictId = "karabuk-merkez" | "safranbolu" | "yenice" | "eskipazar" | "eflani" | "ovacik";
+
+export interface RegionData {
+  id: DistrictId;
+  nameTr: string;
+  coordinates: Coordinates;
+  dataAvailable: boolean;
+  current: AirPoint | null;
+  eaqiCategoryId: EaqiCategoryId | null;
+  eaqiCategoryLabelTr: string | null;
+  /** Backend'in bölge meteoroloji özeti: nem YOK. */
+  weather: HourWeatherCompact | null;
+  /** Aynı Open-Meteo model hücresini paylaşan diğer ilçelerin adları. */
+  sameGridWith: string[];
+  provenance: Provenance[];
+}
+
+export interface RegionComparison {
+  contractVersion: string;
+  generatedAt: ISODateTime;
+  regions: RegionData[];
+  noteTr: string;
   provenance: Provenance[];
 }

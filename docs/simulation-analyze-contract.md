@@ -1,4 +1,4 @@
-# POST /api/simulation/analyze — sözleşme (frontend v2, 13 değişken)
+# POST /api/simulation/analyze — sözleşme (frontend v2: 13 değişken + hedef ilçe)
 
 Tipler: `src/lib/contracts.ts` → `SimulationInput`, `SimulationAnalysisRequest`, `SimulationAnalysisResponse`.
 Zarf: diğer uçlarla aynı `ApiResponse { ok, data, error, usedFallback }`. JSON anahtarları **camelCase**, kirleticiler mevcut `AirPoint` adlarıyla (`pm2_5`, `pm10`, `no2`, `so2`, `co`, `o3`).
@@ -12,6 +12,7 @@ Zarf: diğer uçlarla aynı `ApiResponse { ok, data, error, usedFallback }`. JSO
 {
   "contractVersion": "0.1.0",
   "language": "tr",
+  "district": { "id": "safranbolu", "nameTr": "Safranbolu", "coordinates": { "lat": 41.25083, "lon": 32.69417 }, "sameGridWith": ["Karabük Merkez", "Yenice", "Eskipazar", "Eflani", "Ovacık"] },
   "input": {
     "temperature": -4, "humidity": 85, "windSpeed": 1.5, "windDirection": 180, "precipitation": 0,
     "pm2_5": 65, "pm10": 90, "no2": 55, "so2": 30, "co": 900, "o3": 10,
@@ -74,3 +75,19 @@ Hata: `ok:false`, `error{code, messageTr}` (422 geçersiz girdi, 429 hız sını
 3. Kirletici, trafik ve sanayi girdileri kullanıcı **varsayımıdır**; ölçüm/tahmin değildir. Sonuç gerçek veri veya tahmin olarak etiketlenmez (`provenance.origin = "simulation"`).
 4. Sağlık metinleri EEA mesajlarıyla çelişmemeli; kişisel tıbbi tavsiye ve "güvenlidir" garantisi yok.
 5. Analiz yalnızca düğmeyle çağrılır; girdi değişince frontend eski sonucu temizler ve uçuştaki yanıtı yok sayar.
+
+## v2 eklemesi: hedef ilçe (ÖNERİLEN, backend'de yok)
+Simülasyon artık altı ilçeden birini hedefler; her ilçenin girdileri bağımsızdır.
+| Alan | Tip | Kural |
+|---|---|---|
+| istek `district.id` | `"karabuk-merkez"\|"safranbolu"\|"yenice"\|"eskipazar"\|"eflani"\|"ovacik"` | **zorunlu** (`/api/regions/compare` kimlikleriyle aynı); bilinmeyen → 422 |
+| istek `district.nameTr` | string | zorunlu |
+| istek `district.coordinates` | `{lat, lon}` | zorunlu |
+| istek `district.sameGridWith` | string[] | zorunlu (boş olabilir); aynı model hücresini paylaşan ilçeler |
+| yanıt `district` | `{id, nameTr}` | **önerilir**: istekteki ilçe aynen geri verilir. Farklıysa frontend yanıtı göstermez |
+
+- `baseline`, **seçilen ilçenin** `/api/regions/compare` değerleridir (`baseline.humidity` ilçe bazında yok → null).
+- Mevcut uç nokta `extra="forbid"` olduğundan `district` gönderen istek bugünkü backend'de 422 alır; v2 backend'de kabul edilmelidir. Frontend 422'de "şema uyumsuz olabilir" mesajı gösterir ve sahte sonuç üretmez.
+- GPT yalnızca seçilen ilçenin **varsayımsal senaryosunu** yorumlar. İlçe sınırları boyunca kesin kirlilik yayılımı, komşu ilçelere etki, doğrulanmamış AQI, emisyon payı veya gelecek konsantrasyonu üretmez. (Frontend "yayılım / komşu ilçe / ilçe sınırı" ifadelerini ek olarak işaretler.)
+- Senaryo AQI'sı: backend **doğrulanmış** bir senaryo AQI değeri üretmedikçe harita yalnızca canlı model rengini gösterir. Üretirse önerilen alanlar (yanıt `data` içinde, hepsi null olabilir): `scenarioEaqi: number|null`, `scenarioEaqiCategoryId: EaqiCategoryId|null`, `scenarioEaqiMethodTr: string` (yöntem açıklaması), `provenance.origin = "simulation"`. Frontend bu alanlar gelene kadar ilçeyi yeniden renklendirmez.
+- `POST /api/simulation` (meteorolojik) ilçe parametresi almaz ve baz hava durumunu il merkezinden alır; frontend 3 hava alanını seçilen ilçenin kendi canlı değerleriyle açıkça gönderir. İlçe bazlı `baseline` için backend'in bu uca `districtId` eklemesi önerilir.

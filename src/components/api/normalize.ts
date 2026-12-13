@@ -1,4 +1,4 @@
-import type { AirHistory, AirPoint, AirQualityForecast, LifestyleCurrent, MunicipalReport, OutdoorHours, PriorityList, SimulationAnalysisResponse, SimulationResult, SourceAnalysis } from "@/lib/contracts";
+import type { AirHistory, AirPoint, AirQualityForecast, LifestyleCurrent, MunicipalReport, RegionComparison, OutdoorHours, PriorityList, SimulationAnalysisResponse, SimulationResult, SourceAnalysis } from "@/lib/contracts";
 import type { CurrentAir } from "./types";
 
 const HAS_OFFSET = /(Z|[+-]\d{2}:\d{2})$/;
@@ -80,4 +80,13 @@ export function normalizeSimulation(raw: SimulationResult): SimulationResult {
 export function normalizeAnalysis(raw: SimulationAnalysisResponse): SimulationAnalysisResponse {
   if (!raw || typeof raw.summaryTr !== "string" || !isArr(raw.impacts) || !isArr(raw.assumptionsTr) || !isArr(raw.uncertaintiesTr) || !isArr(raw.recommendationsTr) || !isArr(raw.provenance)) throw bad();
   return raw;
+}
+
+export function normalizeRegions(raw: RegionComparison): RegionComparison {
+  if (!raw || !isArr(raw.regions) || raw.regions.some((r) => !r || typeof r.id !== "string")) throw bad();
+  const fix = (t: string) => (HAS_OFFSET.test(t) ? t : withOffset(t));
+  return {
+    ...raw,
+    regions: raw.regions.map((r) => ({ ...r, sameGridWith: isArr(r.sameGridWith) ? r.sameGridWith : [], provenance: isArr(r.provenance) ? r.provenance : [], current: r.current ? { ...r.current, time: fix(r.current.time) } : null })),
+  };
 }

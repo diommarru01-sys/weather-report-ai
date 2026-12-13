@@ -78,3 +78,20 @@ body {
   .print-card { background: #fff !important; border: 1px solid #ccc !important; color: #000 !important; }
   .print-card * { color: #000 !important; }
 }
+
+/* District map labels: readable on any fill, never block clicks */
+.nefes-map .nefes-district-label {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+  text-shadow: 0 0 3px #04101f, 0 0 3px #04101f, 0 1px 4px #04101f;
+  pointer-events: none;
+}
+.nefes-map .nefes-district-label::before { display: none; }
+@media (min-width: 640px) {
+  .nefes-map .nefes-district-label { font-size: 13px; }
+}

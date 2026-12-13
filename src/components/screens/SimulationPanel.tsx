@@ -1,17 +1,17 @@
 "use client";
 
 import { useState } from "react";
-import type { LifestyleCurrent, OutdoorActivity, Pollutant } from "@/lib/contracts";
+import type { OutdoorActivity, Pollutant } from "@/lib/contracts";
 import { API_MODE } from "../api/client";
-import { normalizeLifestyle } from "../api/normalize";
-import { useLiveApi } from "../useLiveApi";
+import { DISTRICTS, useRegions } from "../regions";
+import { DistrictMapPanel } from "./DistrictMapPanel";
 import { Alert, Badge, Button, Card, Chip } from "../ui";
 import { conflictsWithEea, RATING_STYLE } from "../outdoorRating";
 import { EEA_ADVICE } from "../healthEea";
 import { PollutantInfoBody } from "../PollutantInfo";
 import {
-  FIELDS, PRESETS, analyzeScenario, applyPreset, buildInput, resetSimulation, runLocal, setActivity, setField, useSimulation,
-  type Baseline, type FieldDef, type NumKey,
+  FIELDS, PRESETS, analyzeScenario, applyPreset, buildInput, resetSimulation, runLocal, selectDistrict, setActivity, setField, useSimulation,
+  type Baseline, type DistrictRef, type FieldDef, type NumKey,
 } from "../simulationStore";
 import { AnalysisCards } from "./AnalysisCards";
 
@@ -54,24 +54,32 @@ function Field({ f, value, baseValue, onChange }: { f: FieldDef; value: string; 
 export function SimulationPanel() {
   const [open, setOpen] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
-  const sim = useSimulation();
-  const base = useLiveApi<LifestyleCurrent>(open ? "/api/lifestyle/current" : null, normalizeLifestyle);
+  const { selected, d: sim, modified } = useSimulation();
+  const reg = useRegions();
+  const region = reg.byId[selected];
+  const district = DISTRICTS.find((x) => x.id === selected)!;
 
-  const ld = base.response?.data ?? null;
-  const w = ld?.weather;
-  const aq = ld?.airQuality;
+  // Baseline = THIS district's live model values (regions/compare). Humidity is not provided per district.
+  const rw = region?.weather ?? null;
+  const rc = region?.dataAvailable ? region.current : null;
   const baseVal: Partial<Record<NumKey, number | null>> = {
-    temperature: w?.temperature ?? null, humidity: w?.humidity ?? null, windSpeed: w?.windSpeed ?? null, windDirection: w?.windDirection ?? null, precipitation: w?.precipitation ?? null,
-    pm2_5: aq?.pm2_5 ?? null, pm10: aq?.pm10 ?? null, no2: aq?.no2 ?? null, so2: aq?.so2 ?? null, co: aq?.co ?? null, o3: aq?.o3 ?? null,
+    temperature: rw?.temperature ?? null, humidity: null, windSpeed: rw?.windSpeed ?? null, windDirection: rw?.windDirection ?? null, precipitation: rw?.precipitation ?? null,
+    pm2_5: rc?.pm2_5 ?? null, pm10: rc?.pm10 ?? null, no2: rc?.no2 ?? null, so2: rc?.so2 ?? null, co: rc?.co ?? null, o3: rc?.o3 ?? null,
   };
   const shown = (k: NumKey) => sim.raw[k] ?? (baseVal[k] != null ? String(baseVal[k]) : "");
   const baseline: Baseline = {
-    dataTime: w?.time ?? null,
-    weather: w ? { temperature: w.temperature, apparentTemperature: w.apparentTemperature, windSpeed: w.windSpeed, windDirection: w.windDirection, precipitation: w.precipitation } : null,
-    humidity: w?.humidity ?? null,
-    pollutants: aq ? { pm2_5: aq.pm2_5, pm10: aq.pm10, no2: aq.no2, so2: aq.so2, co: aq.co, o3: aq.o3 } : null,
-    eaqi: aq?.eaqi ?? null,
-    eaqiCategoryId: ld?.eaqiCategoryId ?? null,
+    dataTime: rc?.time ?? null,
+    weather: rw,
+    humidity: null,
+    pollutants: rc ? { pm2_5: rc.pm2_5, pm10: rc.pm10, no2: rc.no2, so2: rc.so2, co: rc.co, o3: rc.o3 } : null,
+    eaqi: rc?.eaqi ?? null,
+    eaqiCategoryId: region?.eaqiCategoryId ?? null,
+  };
+  const districtRef: DistrictRef = {
+    id: selected,
+    nameTr: district.nameTr,
+    coordinates: { lat: region?.coordinates.lat ?? 0, lon: region?.coordinates.lon ?? 0 },
+    sameGridWith: region?.sameGridWith ?? [],
   };
   const prepared = () => {
     const { input, error } = buildInput(sim, baseVal);
@@ -84,7 +92,7 @@ export function SimulationPanel() {
   const usedFallback = !!sim.local.usedFallback;
   const preset = PRESETS.find((p) => p.id === sim.preset) ?? null;
 
-  const catId = ld?.eaqiCategoryId ?? null;
+  const catId = region?.eaqiCategoryId ?? null;
   const conflict = res ? conflictsWithEea(catId, res.outdoorRating, res.outdoorReasonsTr) : false;
   const rs = res ? RATING_STYLE[res.outdoorRating] : null;
   const group = (g: FieldDef["group"]) => FIELDS.filter((f) => f.group === g).map((f) => (
@@ -111,6 +119,11 @@ export function SimulationPanel() {
                 Girdiğiniz değerler varsayımdır; gerçek ölçüm veya gerçek tahmin değildir. Kirletici, trafik ve sanayi değerleri yalnızca yapay zekâ analizine bağlam olarak gönderilir; kirlilik tahmini üretmez.
               </Alert>
 
+              <DistrictMapPanel mode="simulation" selectedId={selected} onSelect={(id) => { setFormErr(null); selectDistrict(id); }} modifiedIds={modified} heightClass="h-72 sm:h-96" />
+              <p className="rounded-lg bg-ink-800/70 px-3 py-2 text-sm text-fg ring-1 ring-neon/30" role="status">
+                Hedef ilçe: <strong>{district.nameTr}</strong> <span className="text-xs text-fg-mute">— aşağıdaki değerler, senaryolar ve analiz yalnızca bu ilçeye aittir; diğer ilçelerin girdilerini ve canlı verilerini değiştirmez.</span>
+              </p>
+
               <div>
                 <p className="mb-1 text-xs font-semibold uppercase tracking-widest text-neon">Hazır senaryolar (varsayımsal)</p>
                 <div className="flex flex-wrap gap-2" role="group" aria-label="Hazır senaryolar">
@@ -121,8 +134,9 @@ export function SimulationPanel() {
                 </p>
               </div>
 
-              {base.available && !base.loading && !w && <p className="text-xs text-amber-signal">Güncel hava/hava kalitesi alınamadı; başlangıç değerleri boş. Yalnızca girdiğiniz alanlar gönderilir.</p>}
-              <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); const i = prepared(); if (i) void runLocal(i); }}>
+              {reg.available && !reg.loading && !rc && <p className="text-xs text-amber-signal">{district.nameTr} için güncel hava/hava kalitesi verisi yok; başlangıç değerleri boş. Yalnızca girdiğiniz alanlar gönderilir.</p>}
+              <p className="text-xs text-fg-mute">Başlangıç değerleri {district.nameTr} için canlı model verisidir (nem bilgisi ilçe bazında sağlanmaz).</p>
+              <form noValidate className="space-y-4" onSubmit={(e) => { e.preventDefault(); const i = prepared(); if (i) void runLocal(selected, i, { temperature: baseVal.temperature, windSpeed: baseVal.windSpeed, precipitation: baseVal.precipitation }); }}>
                 <fieldset className="space-y-2"><legend className="mb-1 text-xs font-semibold uppercase tracking-widest text-neon">Meteoroloji</legend><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{group("weather")}</div></fieldset>
                 <fieldset className="space-y-2"><legend className="mb-1 text-xs font-semibold uppercase tracking-widest text-neon">Kirleticiler (µg/m³, varsayım)</legend><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{group("pollutant")}</div></fieldset>
                 <fieldset className="space-y-2"><legend className="mb-1 text-xs font-semibold uppercase tracking-widest text-neon">Kullanıcı varsayımları</legend><div className="grid gap-3 sm:grid-cols-2">{group("assumption")}</div>
@@ -137,7 +151,7 @@ export function SimulationPanel() {
                   <button type="submit" disabled={busy} className="rounded-lg bg-neon px-3.5 py-2 text-sm font-semibold text-ink-950 hover:bg-cyan-300 disabled:opacity-60">
                     {busy ? "Hesaplanıyor…" : "Simüle et (hava durumu)"}
                   </button>
-                  <button type="button" disabled={sim.analysis.status === "loading"} onClick={() => { const i = prepared(); if (i) void analyzeScenario(i, baseline); }}
+                  <button type="button" disabled={sim.analysis.status === "loading"} onClick={() => { const i = prepared(); if (i) void analyzeScenario(districtRef, i, baseline); }}
                     className="rounded-lg bg-violet-signal/20 px-3.5 py-2 text-sm font-semibold text-violet-100 ring-1 ring-violet-signal/50 hover:bg-violet-signal/30 disabled:opacity-60">
                     {sim.analysis.status === "loading" ? "Analiz ediliyor…" : "Yapay zekâ ile senaryoyu analiz et"}
                   </button>
@@ -153,7 +167,7 @@ export function SimulationPanel() {
 
           {res && rs && (
             <div className="space-y-3 rounded-xl border border-violet-signal/40 bg-violet-signal/5 p-4" aria-live="polite">
-              <p className="text-xs font-bold uppercase tracking-widest text-violet-signal">Simülasyon sonucu — gerçek veri veya tahmin değildir</p>
+              <p className="text-xs font-bold uppercase tracking-widest text-violet-signal">Simülasyon sonucu — {district.nameTr} — gerçek veri veya tahmin değildir</p>
               {usedFallback && <Alert tone="amber" role="status">Temel veri önbellekteki eski kayıttan geldi; güncel olmayabilir.</Alert>}
               <p className="text-xs text-fg-mute">{res.baseDataNoteTr}</p>
               <dl className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">

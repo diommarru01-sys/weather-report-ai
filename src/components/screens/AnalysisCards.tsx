@@ -2,6 +2,7 @@
 
 import { Alert, Badge, Card } from "../ui";
 import { useSimulation } from "../simulationStore";
+import { DISTRICTS } from "../regions";
 import type { SimulationAnalysisRequest, SimulationAnalysisResponse } from "@/lib/contracts";
 
 const nums = (x: unknown, out: Set<number> = new Set()): Set<number> => {
@@ -21,6 +22,7 @@ export function unverifiedClaims(d: SimulationAnalysisResponse, req: SimulationA
   const found = new Set<string>();
   for (const t of texts) {
     if (/emisyon\s+pay/i.test(t)) found.add("“emisyon payı” ifadesi");
+    if (/(komşu\s+ilçe|ilçeler?\s+(arası|sınır)|ilçe\s+sınır|yayıl(ım|ır|acak|ıyor))/i.test(t)) found.add("ilçeler arası yayılım ifadesi");
     for (const m of t.matchAll(/(\d+(?:[.,]\d+)?)\s*(µg|μg|%|mg\/m)/gi)) if (!allowed.has(Number(m[1].replace(",", ".")))) found.add(`${m[1]} ${m[2]}`);
     for (const m of t.matchAll(/(?:E?AQI|hava kalitesi indeksi)[^\d\n]{0,12}(\d+(?:[.,]\d+)?)/gi)) if (!allowed.has(Number(m[1].replace(",", ".")))) found.add(`AQI ${m[1]}`);
   }
@@ -35,7 +37,9 @@ const CONF: Record<string, string> = { insufficient: "yetersiz", low: "düşük"
  * Renders ONLY what the backend returned; before that it shows an honest empty state.
  */
 export function AnalysisCards() {
-  const { analysis } = useSimulation();
+  const { d: sim, selected } = useSimulation();
+  const analysis = sim.analysis;
+  const districtName = DISTRICTS.find((x) => x.id === selected)?.nameTr ?? selected;
 
   if (analysis.status === "idle")
     return <p className="text-xs text-fg-mute">Yapay zekâ analizi henüz çalıştırılmadı. Sonuç yalnızca backend gerçekten döndürürse burada kartlar halinde görünür.</p>;
@@ -56,12 +60,13 @@ export function AnalysisCards() {
     <div className="space-y-3" aria-live="polite">
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="violet">yapay zekâ senaryo analizi — simülasyon</Badge>
+        <Badge tone="cyan">hedef ilçe: {districtName}</Badge>
         <Badge tone="neutral">{d.generator.provider} · {d.generator.model}</Badge>
         <Badge tone={d.numbersVerified ? "green" : "amber"}>{d.numbersVerified ? "sayılar doğrulandı" : "sayılar doğrulanamadı"}</Badge>
       </div>
       {claims.length > 0 && (
         <Alert tone="red" role="alert" title="Doğrulanamayan sayısal ifade olabilir.">
-          Metinde gönderilen girdilerde bulunmayan değerler var ({claims.join(", ")}). Yapay zekâ doğrulanmamış AQI, emisyon payı veya gelecek konsantrasyonu üretmemelidir; bu değerlere güvenmeyin.
+          Metinde gönderilen girdilerde bulunmayan değerler var ({claims.join(", ")}). Yapay zekâ doğrulanmamış AQI, emisyon payı, ilçeler arası kirlilik yayılımı veya gelecek konsantrasyonu üretmemelidir; bu değerlere güvenmeyin.
         </Alert>
       )}
       {!d.numbersVerified && <Alert tone="amber" role="status">Metindeki sayılar girdiyle doğrulanamadı; değerleri kontrol edin.</Alert>}
